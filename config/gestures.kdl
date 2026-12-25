@@ -22,10 +22,15 @@ gestures {
         // override their gesture at one finger more than this (4 by default).
         fingers 3
 
-        // What the horizontal drag does: "resize-column" widens/narrows the
-        // focused window, tracking the fingers 1:1; the default "move-view"
-        // scrolls the view across columns instead.
+        // What the drags do. Every drag slot takes the same modes on either
+        // axis: "move-view", "workspace-switch", "resize-column" (width),
+        // "resize-height", or "none". Defaults: horizontal "move-view",
+        // vertical "workspace-switch". The *-more and hold drags are unbound
+        // by default. An unbound gesture goes to the app under the fingers.
         horizontal-swipe "resize-column"
+        // vertical-swipe "workspace-switch"
+        // swipe-more-horizontal "resize-column"
+        // swipe-more-vertical "resize-height"
 
         // The discrete gestures (taps, flicks) fire once, on finger lift.
         tap             { maximize-column; }                    // maximize / restore
@@ -33,9 +38,9 @@ gestures {
         swipe-more-down { close-window; }
         swipe-more-up   { fullscreen-window; }                  // fullscreen on/off
 
-        // Extra-finger horizontal flicks, unbound by default: uncommented
-        // they leave those flicks on the horizontal drag above (resize or
-        // move-view). Examples:
+        // Extra-finger horizontal flicks, unbound by default (the app gets
+        // them). One axis takes either a drag mode or flick actions, not
+        // both. Examples:
         // swipe-more-left { focus-column-left; }
         // swipe-more-right { focus-column-right; }
 
@@ -48,8 +53,9 @@ gestures {
         // tap-more { spawn "rofi" "-show" "drun"; }                    // rofi
 
         // Press, hold ~400ms, then swipe: moves the focused window (left or
-        // right a column, up or down a workspace) instead of the animated
-        // drag. Quick swipes never trigger it.
+        // right a column, up or down a workspace). Quick swipes never trigger
+        // it. `hold` also takes `horizontal`/`vertical` drag modes, and
+        // `hold-more { ... }` does the same with one finger more.
         hold {
             left { move-column-left; }
             right { move-column-right; }

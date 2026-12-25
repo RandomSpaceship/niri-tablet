@@ -33,7 +33,7 @@ any niri action, same as keybinds. Change the file as you see fit.
 | tap | window overview (niri's own, works with zero setup); prefer an app launcher? Noctalia, fuzzel, wofi and rofi lines sit commented in the config, ready to swap in |
 | flick down | close the focused window |
 | flick up | toggle the focused window fullscreen |
-| flick left / flick right | unbound by default: they fall back to the horizontal drag (resize/move-view); examples commented in the config |
+| flick left / flick right | unbound by default: the app under the fingers gets them; examples commented in the config |
 | **Edge swipes** | |
 | one finger, swiping up from the bottom edge | toggle the on-screen keyboard |
 | one finger, swiping down from the top edge | toggle the overview |
@@ -43,9 +43,9 @@ any niri action, same as keybinds. Change the file as you see fit.
 | one finger, swiping diagonally from a corner | unbound on purpose: pick your own (examples commented in the config) |
 
 Two footnotes. With no `gestures {}` config at all, only the two animated
-swipes and the 3-finger tap do anything (the compiled defaults); everything
-else above comes from the config file, which is the point of shipping it.
-And touchpad behavior is untouched.
+swipes do anything (the compiled defaults). The 3-finger tap has no default.
+Everything else above comes from the config file, which is the point of
+shipping it. And touchpad behavior is untouched.
 
 Prefer picking actions over editing KDL? `niri-tablet-easysetup/` in the
 repo is a small GTK app that does exactly that: it loads your current
@@ -68,17 +68,37 @@ moves the focused column (`move-column-left`/`right`, like Ctrl+Mod+arrows),
 held swipe up/down moves the focused window to the workspace above/below
 (`move-window-to-workspace-up`/`down`). Quick swipes are unaffected: how long
 your fingers lingered below the movement threshold decides. Remove the `hold`
-block (or a single direction) and held swipes behave like quick ones again.
+block (or a single direction), and the app under the fingers gets those held
+swipes.
+
+### Gesture slots
+
+Each gesture is a separate slot: the tap, the quick swipes and the held
+swipes, at the base finger count and at one finger more (`tap-more`,
+`swipe-more-*`, `hold-more`). An unbound slot does not fall back to a
+different slot. Its touches go to the app under the fingers.
+
+Each swipe axis of a slot takes a continuous mode or a discrete action for
+each direction. The continuous modes are the same for every slot and for
+both axes: `"move-view"`, `"workspace-switch"`, `"resize-column"` (width),
+`"resize-height"` and `"none"`. For example, `swipe-more-vertical
+"resize-height"` makes a 4-finger vertical drag resize the height of the
+focused window, and `hold { horizontal "move-view"; }` makes a held
+horizontal swipe scroll the view.
 
 ### Gesture ownership
 
-From the moment `touchscreen-swipe.fingers` fingers are down, the whole touch
-sequence belongs to the compositor: apps never see it (touches they already
-received are cancelled), and normal delivery resumes when the last finger
-lifts. So a 3-finger swipe doesn't pinch-zoom a browser or drag-select
-terminal text mid-gesture. Single- and two-finger input, including app
-pinch-zoom, is untouched. If an app genuinely needs 3-finger touches, raise
-`fingers`.
+From the moment `touchscreen-swipe.fingers` fingers are down, niri holds the
+touch events back until the sequence resolves. If the result is a bound
+gesture, niri keeps the sequence, and the touches that apps already have end
+with synthetic lift events. Thus a 3-finger swipe does not pinch-zoom a
+browser or drag-select terminal text mid-gesture.
+
+If the result is an unbound slot, niri replays the held events to the app and
+passes the rest through. The app gets that sequence late: after the swipe moves 16 logical pixels, after
+a tap, or after a still hold lifts. Single- and two-finger input, including
+app pinch-zoom, is untouched. If no slot is bound at all, niri does not hold
+3-finger touches back.
 
 ### Touch point visualization
 
@@ -128,13 +148,15 @@ niri has no native touchscreen gestures (see the upstream
 [discussion](https://github.com/niri-wm/niri/discussions/463)). This repo
 maintains a small patch series on top of a current niri release:
 
-- **`pkg/`** - the Arch PKGBUILD plus the 20 patches (`git am`-able, authorship
+- **`pkg/`** - the Arch PKGBUILD plus the 21 patches (`git am`-able, authorship
   preserved) sitting next to it, as makepkg requires: animated multi-finger
   swipes reusing niri's touchpad gesture pipeline, taps and discrete
   flicks at one finger more than the base count (3 or 4), hold-swipes,
-  gesture ownership (multi-finger touches are cancelled
-  client-side so apps don't react to them), single-finger edge and corner
-  swipes (8 zones, any action), a horizontal-swipe mode that resizes the
+  gesture ownership (multi-finger touches are held back until the gesture
+  resolves, then cancelled client-side for a bound gesture or replayed for an
+  unbound one), independent gesture slots with the same drag modes on every
+  slot (move-view, workspace-switch, resize-column, resize-height),
+  single-finger edge and corner swipes (8 zones, any action), a horizontal-swipe mode that resizes the
   focused window's width live (on by default in the shipped config), touch
   point visualization, clean recovery when a touch device disappears
   mid-gesture (hotplug/unplug no longer wedges the session), and opt-in
