@@ -71,6 +71,10 @@ your fingers lingered below the movement threshold decides. Remove the `hold`
 block (or a single direction), and the app under the fingers gets those held
 swipes.
 
+A still hold has its own slot, `hold { tap { ... } }`. It runs when the
+fingers rest still for 400 ms to 1 s, then lift. A longer still hold goes to the app.
+The `tap-max-ms`, `hold-ms` and `hold-tap-max-ms` options change these times.
+
 ### Gesture slots
 
 Each gesture is a separate slot: the tap, the quick swipes and the held
@@ -148,14 +152,15 @@ niri has no native touchscreen gestures (see the upstream
 [discussion](https://github.com/niri-wm/niri/discussions/463)). This repo
 maintains a small patch series on top of a current niri release:
 
-- **`pkg/`** - the Arch PKGBUILD plus the 21 patches (`git am`-able, authorship
+- **`pkg/`** - the Arch PKGBUILD plus the 22 patches (`git am`-able, authorship
   preserved) sitting next to it, as makepkg requires: animated multi-finger
   swipes reusing niri's touchpad gesture pipeline, taps and discrete
   flicks at one finger more than the base count (3 or 4), hold-swipes,
   gesture ownership (multi-finger touches are held back until the gesture
   resolves, then cancelled client-side for a bound gesture or replayed for an
   unbound one), independent gesture slots with the same drag modes on every
-  slot (move-view, workspace-switch, resize-column, resize-height),
+  slot (move-view, workspace-switch, resize-column, resize-height), still-hold
+  taps, configurable gesture times,
   single-finger edge and corner swipes (8 zones, any action), a horizontal-swipe mode that resizes the
   focused window's width live (on by default in the shipped config), touch
   point visualization, clean recovery when a touch device disappears

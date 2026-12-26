@@ -55,8 +55,12 @@ gestures {
         // Press, hold ~400ms, then swipe: moves the focused window (left or
         // right a column, up or down a workspace). Quick swipes never trigger
         // it. `hold` also takes `horizontal`/`vertical` drag modes, and
-        // `hold-more { ... }` does the same with one finger more.
+        // `hold-more { ... }` does the same with one finger more. `tap` in
+        // either block binds a still hold: rest 400ms to 1s, then lift.
+        // Change the times with tap-max-ms (250), hold-ms (400) and
+        // hold-tap-max-ms (1000), directly in touchscreen-swipe.
         hold {
+            // tap { maximize-column; }
             left { move-column-left; }
             right { move-column-right; }
             up { move-window-to-workspace-up; }
