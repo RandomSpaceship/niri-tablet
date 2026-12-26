@@ -8,7 +8,7 @@
 # NB: makepkg's exported flags are deliberately unset in build() — with
 # rustc's default lld they break linking of the libspa static C shim.
 pkgname=niri-tablet
-pkgver=26.04.22.gaa4cd1a1
+pkgver=26.04.23.g16680044
 pkgrel=3
 pkgdesc='A scrollable-tiling Wayland compositor, with touchscreen gestures'
 url='https://github.com/GGEZUS/niri-tablet'
@@ -46,6 +46,7 @@ source=(
     '0020-feat-gestures-swipe-more-left-right-for-extra-finger.patch'
     '0021-AI-feat-gestures-independent-slots-any-drag-mode-pas.patch'
     '0022-AI-feat-gestures-still-hold-taps-and-configurable-ge.patch'
+    '0023-AI-feat-gestures-no-default-drags-zone-sizes-swipe-z.patch'
 )
 sha256sums=(
     'SKIP'
@@ -71,6 +72,7 @@ sha256sums=(
     '22d206b430c33fadedd63583e624bc712e2a0d1daa867894e2516e8ae4e3912b'
     '11b59c3ccc20f7e8d7da91fc0a9c089af53507d8aa65528807cd643cd4076da9'
     '606c35eb5ab0214586b5d3518127807e3b37b63136f8e0768c24cab275bc86fb'
+    '241e76482e4a78ce90d31ff9272eb9ad57f96f2ae0907b879ef9d0289156e01b'
 )
 # Keep debug symbols on purpose: a compositor panic takes the whole session
 # down, and the journal backtrace is only readable with them (~128 MB binary

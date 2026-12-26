@@ -1,0 +1,1262 @@
+From 166800446c0cd718d21b2ced56ca1c7baff6a4d5 Mon Sep 17 00:00:00 2001
+From: James N <59348282+RandomSpaceship@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 11:04:28 +1000
+Subject: [PATCH] [AI] feat(gestures): no default drags, zone sizes, swipe zone
+ overlay
+
+Quick drags have no default. Edge and corner zone sizes and trigger distances
+are configurable, unbound corners belong to their edges, and show-swipe-zones
+draws the zones.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01G4Z5pduvm1wrrrLwsMBTUz
+---
+ docs/wiki/Configuration:-Gestures.md |  50 ++--
+ niri-config/src/gestures.rs          | 103 ++++++--
+ niri-config/src/lib.rs               |  68 +++--
+ src/input/mod.rs                     |  13 +-
+ src/input/touch_edge_swipe.rs        | 364 +++++++++++++++++++++------
+ src/niri.rs                          |  16 ++
+ src/ui/mod.rs                        |   1 +
+ src/ui/swipe_zones.rs                |  76 ++++++
+ 8 files changed, 562 insertions(+), 129 deletions(-)
+ create mode 100644 src/ui/swipe_zones.rs
+
+diff --git a/docs/wiki/Configuration:-Gestures.md b/docs/wiki/Configuration:-Gestures.md
+index 63bc6c99..f30afd21 100644
+--- a/docs/wiki/Configuration:-Gestures.md
++++ b/docs/wiki/Configuration:-Gestures.md
+@@ -55,6 +55,8 @@ gestures {
+     }
+ 
+     // touchscreen-edge-swipe {
++    //     // size 48
++    //     // trigger-distance 40
+     //     // bottom { toggle-overview; }
+     //     // top { spawn-sh "panel-toggle"; }
+     //     // left { focus-column-left; }
+@@ -62,12 +64,15 @@ gestures {
+     // }
+ 
+     // touchscreen-corner-swipe {
++    //     // size 96
++    //     // trigger-distance 20
+     //     // top-left { ...; }
+     //     // top-right { ...; }
+     //     // bottom-left { ...; }
+     //     // bottom-right { ...; }
+     // }
+ 
++    // show-swipe-zones
+     // debug-log
+ }
+ ```
+@@ -159,11 +164,18 @@ You can also customize hot corners per-output [in the output config](./Configura
+ 
+ <sup>Since: 26.04</sup>
+ 
+-Multi-finger swipe gestures on a touchscreen, replicating the touchpad behavior:
+-- Vertical swipe to switch workspaces (continuous carousel).
+-- Horizontal swipe to move the view.
++Multi-finger swipe gestures on a touchscreen, replicating the touchpad behavior. No gesture has a default binding: bind the touchpad-like drags explicitly.
+ 
+-The gesture uses the same continuous animation and inertia as the touchpad swipe.
++```kdl
++gestures {
++    touchscreen-swipe {
++        horizontal-swipe "move-view"          // move the view
++        vertical-swipe "workspace-switch"     // switch workspaces
++    }
++}
++```
++
++The drags use the same continuous animation and inertia as the touchpad swipe.
+ 
+ There are two finger tiers. The base tier uses `fingers` fingers. The extra-finger tier uses one finger or more above `fingers`, and its options have `more` in the name. Each tier has a tap, quick swipes and held swipes. A held swipe is a swipe that starts after the fingers rest still for about 400 ms.
+ 
+@@ -189,7 +201,7 @@ The options are:
+ - `fingers`: the base finger count, 3 or 4 (default: 3).
+ - `off`: disable touchscreen swipe gestures entirely.
+ - `tap`, `tap-more`: the action for a quick tap. All fingers go down and up within 250 ms, without enough movement to become a swipe. No default.
+-- `horizontal-swipe`, `vertical-swipe`: the continuous mode for quick base-tier swipes (defaults: `"move-view"` and `"workspace-switch"`).
++- `horizontal-swipe`, `vertical-swipe`: the continuous mode for quick base-tier swipes. No default.
+ - `swipe-left`, `swipe-right`, `swipe-up`, `swipe-down`: discrete actions for quick base-tier swipes. Each replaces the mode of its axis.
+ - `swipe-more-horizontal`, `swipe-more-vertical`: the continuous mode for quick extra-finger swipes. No default.
+ - `swipe-more-left`, `swipe-more-right`, `swipe-more-up`, `swipe-more-down`: discrete actions for quick extra-finger swipes.
+@@ -233,10 +245,7 @@ gestures {
+ 
+ <sup>Since: 26.04</sup>
+ 
+-Single-finger swipes that start at a screen edge: a finger starting within ~48 logical
+-pixels of an edge and swiping inward past ~40 pixels (with the inward direction dominant)
+-runs the action bound to that edge. Each of `bottom` (swipe up), `top` (swipe down),
+-`left` (swipe right) and `right` (swipe left) takes any niri action.
++Single-finger swipes that start at a screen edge. A finger starts within `size` logical pixels of an edge (default: 48), then swipes inward past `trigger-distance` (default: 40) with the inward direction dominant. Then niri runs the action bound to that edge. Each of `bottom` (swipe up), `top` (swipe down), `left` (swipe right) and `right` (swipe left) takes any niri action.
+ 
+ Touches in an edge strip deliver to applications normally until the trigger distance is
+ crossed — plain taps and short drags on shell bars and app content keep working — and the
+@@ -252,6 +261,8 @@ Zones left unbound are inert. Avoid binding edges occupied by swipe-driven shell
+ ```kdl
+ gestures {
+     touchscreen-edge-swipe {
++        size 48
++        trigger-distance 40
+         bottom { toggle-overview; }
+         top { spawn-sh "panel-toggle"; }
+     }
+@@ -262,24 +273,31 @@ gestures {
+ 
+ <sup>Since: 26.04</sup>
+ 
+-Single-finger diagonal swipes that start at a screen corner: the corner zones are the
+-~48 logical pixel squares where two edge strips meet. A swipe must move inward by ~20
+-pixels on both axes — a mostly-straight swipe starting in a corner zone deliberately
+-triggers nothing, so the adjacent edges stay usable right up to the corner.
++Single-finger diagonal swipes that start at a screen corner. The corner zone of a bound corner is a square of `size` logical pixels in the screen corner (default: 96). The swipe must move inward by `trigger-distance` on both axes (default: 20). A mostly-straight swipe that starts in a bound corner zone deliberately triggers nothing.
+ 
+-Corners win over edges when the touch starts within range of both. Each of `top-left`,
+-`top-right`, `bottom-left` and `bottom-right` takes any niri action; unbound corners are
+-inert.
++A bound corner wins over the edges in its square. An unbound corner has no zone: its area belongs to the adjacent edges, so they reach right into the corner. Each of `top-left`, `top-right`, `bottom-left` and `bottom-right` takes any niri action.
+ 
+ ```kdl
+ gestures {
+     touchscreen-corner-swipe {
++        size 120
++        trigger-distance 20
+         top-left { focus-column-left; }
+         bottom-right { close-window; }
+     }
+ }
+ ```
+ 
++### `show-swipe-zones`
++
++Draw the edge and corner swipe zones on every output, as translucent rectangles. Bound corners are orange, bound edges are blue, and unbound edges are faint grey. Use it to tune `size` in `touchscreen-edge-swipe` and `touchscreen-corner-swipe`. The overlay follows a config reload. Off by default.
++
++```kdl
++gestures {
++    show-swipe-zones
++}
++```
++
+ ### `debug-log`
+ 
+ Log touchscreen gesture events for debugging: every finger down/up/motion with slot ids, positions and timestamps, gesture recognition (finger count, direction, hold vs quick), and the action dispatched for taps, discrete swipes and edge/corner swipes.
+diff --git a/niri-config/src/gestures.rs b/niri-config/src/gestures.rs
+index b2f01113..a85fe0e9 100644
+--- a/niri-config/src/gestures.rs
++++ b/niri-config/src/gestures.rs
+@@ -14,6 +14,9 @@ pub struct Gestures {
+     /// Visualize touch points on screen (translucent dots that follow the
+     /// fingers). Meant for demo videos and debugging gestures; off by default.
+     pub show_touch_points: ShowTouchPoints,
++    /// Draw the edge and corner swipe zones on every output, as translucent
++    /// rectangles. Meant for tuning the zone sizes; off by default.
++    pub show_swipe_zones: bool,
+     /// Log every touch gesture event (finger down/up/motion with slots and
+     /// timestamps, recognition decisions, dispatched actions) at info level
+     /// with a `gesture-debug:` prefix. Meant for debugging gesture issues
+@@ -38,6 +41,8 @@ pub struct GesturesPart {
+     #[knuffel(child, unwrap(argument))]
+     pub show_touch_points: Option<ShowTouchPoints>,
+     #[knuffel(child)]
++    pub show_swipe_zones: bool,
++    #[knuffel(child)]
+     pub debug_log: bool,
+ }
+ 
+@@ -55,6 +60,9 @@ impl MergeWith<GesturesPart> for Gestures {
+         if let Some(show_touch_points) = part.show_touch_points {
+             self.show_touch_points = show_touch_points;
+         }
++        if part.show_swipe_zones {
++            self.show_swipe_zones = true;
++        }
+         if part.debug_log {
+             self.debug_log = true;
+         }
+@@ -330,7 +338,7 @@ pub const DEFAULT_HOLD_TAP_MAX_MS: u32 = 1000;
+ /// tier (`fingers`, 3 by default) and the extra-finger tier (one finger or
+ /// more above `fingers`, the `*-more` slots). Every slot is independent: an
+ /// unbound slot never falls back to another slot, and its touches go to the
+-/// app under the fingers.
++/// app under the fingers. No slot has a default binding.
+ #[derive(Debug, Clone, PartialEq)]
+ pub struct TouchscreenSwipe {
+     pub off: bool,
+@@ -349,8 +357,7 @@ pub struct TouchscreenSwipe {
+     pub tap: Option<Action>,
+     /// Action for a quick extra-finger tap.
+     pub tap_more: Option<Action>,
+-    /// Quick base-tier swipes. By default, horizontal swipes move the view and
+-    /// vertical swipes switch workspaces.
++    /// Quick base-tier swipes.
+     pub swipe: SwipeBindings,
+     /// Quick extra-finger swipes.
+     pub swipe_more: SwipeBindings,
+@@ -376,11 +383,7 @@ impl Default for TouchscreenSwipe {
+             hold_tap_max_ms: DEFAULT_HOLD_TAP_MAX_MS,
+             tap: None,
+             tap_more: None,
+-            swipe: SwipeBindings {
+-                horizontal: SwipeMode::MoveView,
+-                vertical: SwipeMode::WorkspaceSwitch,
+-                ..SwipeBindings::default()
+-            },
++            swipe: SwipeBindings::default(),
+             swipe_more: SwipeBindings::default(),
+             hold: SwipeBindings::default(),
+             hold_more: SwipeBindings::default(),
+@@ -751,21 +754,40 @@ where
+     }
+ }
+ 
+-/// Actions for single-finger swipes that start within ~48 logical pixels of
+-/// a screen edge and move inward past a threshold. Unbound directions are
+-/// inert: touches in the edge strip keep delivering to surfaces (plain taps
+-/// and drags work) until the trigger distance is crossed.
++/// Default `touchscreen-edge-swipe size`, in logical pixels: about the width
++/// of a fingertip.
++pub const DEFAULT_EDGE_SIZE: f64 = 48.0;
++/// Default `touchscreen-edge-swipe trigger-distance`, in logical pixels.
++pub const DEFAULT_EDGE_TRIGGER_DISTANCE: f64 = 40.0;
++/// Default `touchscreen-corner-swipe size`, in logical pixels: twice the edge
++/// strip, so that a corner swipe does not have to start exactly in the corner.
++pub const DEFAULT_CORNER_SIZE: f64 = 96.0;
++/// Default `touchscreen-corner-swipe trigger-distance`, in logical pixels, on
++/// each axis: half the edge distance, so a 45-degree diagonal covers about the
++/// same on-screen distance as a straight edge swipe.
++pub const DEFAULT_CORNER_TRIGGER_DISTANCE: f64 = 20.0;
++
++/// Actions for single-finger swipes that start within `size` logical pixels
++/// of a screen edge and move inward past `trigger-distance`. Unbound
++/// directions are inert: touches in the edge strip keep delivering to
++/// surfaces (plain taps and drags work) until the trigger distance is crossed.
+ ///
+ /// ```kdl
+ /// gestures {
+ ///     touchscreen-edge-swipe {
++///         size 48
++///         trigger-distance 40
+ ///         bottom { toggle-overview; }
+ ///         top { spawn-sh "panel-toggle"; }
+ ///     }
+ /// }
+ /// ```
+-#[derive(Debug, Default, Clone, PartialEq)]
++#[derive(Debug, Clone, PartialEq)]
+ pub struct TouchscreenEdgeSwipe {
++    /// Width of each edge strip, in logical pixels.
++    pub size: f64,
++    /// Inward movement, in logical pixels, that triggers an edge swipe.
++    pub trigger_distance: f64,
+     /// Swipe up from the bottom edge.
+     pub bottom: Option<Action>,
+     /// Swipe down from the top edge.
+@@ -776,6 +798,19 @@ pub struct TouchscreenEdgeSwipe {
+     pub right: Option<Action>,
+ }
+ 
++impl Default for TouchscreenEdgeSwipe {
++    fn default() -> Self {
++        Self {
++            size: DEFAULT_EDGE_SIZE,
++            trigger_distance: DEFAULT_EDGE_TRIGGER_DISTANCE,
++            bottom: None,
++            top: None,
++            left: None,
++            right: None,
++        }
++    }
++}
++
+ impl TouchscreenEdgeSwipe {
+     /// Whether any direction has an action bound.
+     pub fn any_bound(&self) -> bool {
+@@ -785,6 +820,10 @@ impl TouchscreenEdgeSwipe {
+ 
+ #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+ pub struct TouchscreenEdgeSwipePart {
++    #[knuffel(child, unwrap(argument))]
++    pub size: Option<FloatOrInt<1, 65535>>,
++    #[knuffel(child, unwrap(argument))]
++    pub trigger_distance: Option<FloatOrInt<1, 65535>>,
+     #[knuffel(child)]
+     pub bottom: Option<TouchscreenTap>,
+     #[knuffel(child)]
+@@ -797,6 +836,7 @@ pub struct TouchscreenEdgeSwipePart {
+ 
+ impl MergeWith<TouchscreenEdgeSwipePart> for TouchscreenEdgeSwipe {
+     fn merge_with(&mut self, part: &TouchscreenEdgeSwipePart) {
++        merge!((self, part), size, trigger_distance);
+         if let Some(a) = &part.bottom {
+             self.bottom = Some(a.action.clone());
+         }
+@@ -812,22 +852,29 @@ impl MergeWith<TouchscreenEdgeSwipePart> for TouchscreenEdgeSwipe {
+     }
+ }
+ 
+-/// Actions for single-finger diagonal swipes that start within the corner
+-/// zone where two edge zones meet (a ~48 logical pixel square) and move
+-/// inward on both axes. Mostly-straight swipes that start in a corner zone
+-/// deliberately trigger nothing, so the adjacent edges stay usable up to the
+-/// corner.
++/// Actions for single-finger diagonal swipes that start in a corner zone (a
++/// square of `size` logical pixels in the screen corner) and move inward past
++/// `trigger-distance` on both axes. Mostly-straight swipes that start in a
++/// bound corner zone deliberately trigger nothing. An unbound corner has no
++/// zone: its area belongs to the adjacent edges.
+ ///
+ /// ```kdl
+ /// gestures {
+ ///     touchscreen-corner-swipe {
++///         size 96
++///         trigger-distance 20
+ ///         top-left { focus-column-left; }
+ ///         bottom-right { focus-window-down; }
+ ///     }
+ /// }
+ /// ```
+-#[derive(Debug, Default, Clone, PartialEq)]
++#[derive(Debug, Clone, PartialEq)]
+ pub struct TouchscreenCornerSwipe {
++    /// Side of each corner square, in logical pixels.
++    pub size: f64,
++    /// Inward movement, in logical pixels on each axis, that triggers a corner
++    /// swipe.
++    pub trigger_distance: f64,
+     /// Diagonal swipe down and right from the top-left corner.
+     pub top_left: Option<Action>,
+     /// Diagonal swipe down and left from the top-right corner.
+@@ -838,6 +885,19 @@ pub struct TouchscreenCornerSwipe {
+     pub bottom_right: Option<Action>,
+ }
+ 
++impl Default for TouchscreenCornerSwipe {
++    fn default() -> Self {
++        Self {
++            size: DEFAULT_CORNER_SIZE,
++            trigger_distance: DEFAULT_CORNER_TRIGGER_DISTANCE,
++            top_left: None,
++            top_right: None,
++            bottom_left: None,
++            bottom_right: None,
++        }
++    }
++}
++
+ impl TouchscreenCornerSwipe {
+     /// Whether any corner has an action bound.
+     pub fn any_bound(&self) -> bool {
+@@ -850,6 +910,10 @@ impl TouchscreenCornerSwipe {
+ 
+ #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+ pub struct TouchscreenCornerSwipePart {
++    #[knuffel(child, unwrap(argument))]
++    pub size: Option<FloatOrInt<1, 65535>>,
++    #[knuffel(child, unwrap(argument))]
++    pub trigger_distance: Option<FloatOrInt<1, 65535>>,
+     #[knuffel(child)]
+     pub top_left: Option<TouchscreenTap>,
+     #[knuffel(child)]
+@@ -862,6 +926,7 @@ pub struct TouchscreenCornerSwipePart {
+ 
+ impl MergeWith<TouchscreenCornerSwipePart> for TouchscreenCornerSwipe {
+     fn merge_with(&mut self, part: &TouchscreenCornerSwipePart) {
++        merge!((self, part), size, trigger_distance);
+         if let Some(a) = &part.top_left {
+             self.top_left = Some(a.action.clone());
+         }
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index c54eff18..067a6c56 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -725,12 +725,10 @@ mod tests {
+     fn gestures_swipe_modes() {
+         use crate::{SwipeBinding, SwipeMode};
+ 
+-        // Defaults: base-tier drags move the view and switch workspaces;
+-        // nothing else is bound, and an unlisted tap is unbound.
++        // No slot has a default binding.
+         let parsed = Config::parse_mem("").unwrap();
+         let swipe = &parsed.gestures.touchscreen_swipe;
+-        assert_eq!(swipe.swipe.horizontal, SwipeMode::MoveView);
+-        assert_eq!(swipe.swipe.vertical, SwipeMode::WorkspaceSwitch);
++        assert!(!swipe.swipe.any_bound());
+         assert_eq!(swipe.tap, None);
+         assert!(!swipe.swipe_more.any_bound());
+         assert!(!swipe.hold.any_bound());
+@@ -789,22 +787,59 @@ mod tests {
+         );
+         assert_eq!(swipe.hold_more.binding(true, false), SwipeBinding::Unbound);
+ 
+-        // A discrete direction replaces the default mode on its axis.
++        // A discrete direction replaces the mode of its axis, from an earlier
++        // part (an include).
++        use crate::gestures::{TouchscreenSwipeFields, TouchscreenSwipePart, TouchscreenTap};
++        use crate::utils::MergeWith as _;
++        let mut swipe = parsed.gestures.touchscreen_swipe.clone();
++        swipe.merge_with(&TouchscreenSwipePart(TouchscreenSwipeFields {
++            swipe_left: Some(TouchscreenTap {
++                action: Action::FocusColumnLeft,
++            }),
++            ..Default::default()
++        }));
++        // `horizontal-swipe "resize-column"` from the parsed config is gone.
++        assert_eq!(swipe.swipe.binding(true, false), SwipeBinding::Unbound);
++        assert_eq!(
++            swipe.swipe.binding(true, true),
++            SwipeBinding::Discrete(Action::FocusColumnLeft)
++        );
++    }
++
++    #[test]
++    fn gestures_zone_sizes() {
++        let parsed = Config::parse_mem("").unwrap();
++        let gestures = &parsed.gestures;
++        assert_eq!(gestures.touchscreen_edge_swipe.size, 48.);
++        assert_eq!(gestures.touchscreen_edge_swipe.trigger_distance, 40.);
++        assert_eq!(gestures.touchscreen_corner_swipe.size, 96.);
++        assert_eq!(gestures.touchscreen_corner_swipe.trigger_distance, 20.);
++        assert!(!gestures.show_swipe_zones);
++
+         let parsed = do_parse(
+             r#"
+             gestures {
+-                touchscreen-swipe {
+-                    swipe-left { focus-column-left; }
++                show-swipe-zones
++                touchscreen-edge-swipe {
++                    size 30
++                    trigger-distance 60.5
++                }
++                touchscreen-corner-swipe {
++                    size 150
++                    trigger-distance 25
+                 }
+             }
+             "#,
+         );
+-        let swipe = &parsed.gestures.touchscreen_swipe;
+-        assert_eq!(swipe.swipe.binding(true, false), SwipeBinding::Unbound);
+-        assert_eq!(
+-            swipe.swipe.binding(false, false),
+-            SwipeBinding::Continuous(SwipeMode::WorkspaceSwitch)
+-        );
++        let gestures = &parsed.gestures;
++        assert_eq!(gestures.touchscreen_edge_swipe.size, 30.);
++        assert_eq!(gestures.touchscreen_edge_swipe.trigger_distance, 60.5);
++        assert_eq!(gestures.touchscreen_corner_swipe.size, 150.);
++        assert_eq!(gestures.touchscreen_corner_swipe.trigger_distance, 25.);
++        assert!(gestures.show_swipe_zones);
++
++        // A zero size or distance is rejected.
++        assert!(Config::parse_mem("gestures { touchscreen-edge-swipe { size 0; }; }").is_err());
+     }
+ 
+     #[test]
+@@ -1973,7 +2008,7 @@ mod tests {
+                     tap_more: None,
+                     swipe: SwipeBindings {
+                         horizontal: ResizeColumn,
+-                        vertical: WorkspaceSwitch,
++                        vertical: None,
+                         left: None,
+                         right: None,
+                         up: None,
+@@ -2007,6 +2042,8 @@ mod tests {
+                     hold_more_tap: None,
+                 },
+                 touchscreen_edge_swipe: TouchscreenEdgeSwipe {
++                    size: 48.0,
++                    trigger_distance: 40.0,
+                     bottom: Some(
+                         ToggleOverview,
+                     ),
+@@ -2015,6 +2052,8 @@ mod tests {
+                     right: None,
+                 },
+                 touchscreen_corner_swipe: TouchscreenCornerSwipe {
++                    size: 96.0,
++                    trigger_distance: 20.0,
+                     top_left: None,
+                     top_right: None,
+                     bottom_left: None,
+@@ -2025,6 +2064,7 @@ mod tests {
+                     ),
+                 },
+                 show_touch_points: Gestures,
++                show_swipe_zones: false,
+                 debug_log: true,
+             },
+             overview: Overview {
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index 2f421304..bc522e34 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -40,7 +40,7 @@ use smithay::utils::{Logical, Point, Rectangle, Transform, SERIAL_COUNTER};
+ use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitor;
+ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerConstraint};
+ use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
+-use touch_edge_swipe::{EdgeSwipeGrab, SwipeZone};
++use touch_edge_swipe::{EdgeSwipeGrab, SwipeZone, ZoneConfig};
+ use touch_overview_grab::TouchOverviewGrab;
+ use touch_ownership::{HeldTouch, TouchOwnership};
+ use touch_swipe_grab::{SwipeGesture, TouchSwipeGrab};
+@@ -4449,10 +4449,13 @@ impl State {
+         }
+ 
+         // Feed the edge/corner swipe tracker (e.g. launcher gesture).
+-        let edge_swipe_bound = {
++        let (edge_swipe_bound, zone_config) = {
+             let gestures = &self.niri.config.borrow().gestures;
+-            gestures.touchscreen_edge_swipe.any_bound()
+-                || gestures.touchscreen_corner_swipe.any_bound()
++            (
++                gestures.touchscreen_edge_swipe.any_bound()
++                    || gestures.touchscreen_corner_swipe.any_bound(),
++                ZoneConfig::from_config(gestures),
++            )
+         };
+         if edge_swipe_bound
+             && !self.niri.screenshot_ui.is_open()
+@@ -4468,7 +4471,7 @@ impl State {
+                 let zone = self
+                     .niri
+                     .touch_edge_swipe_tracker
+-                    .touch_down(slot, pos, geom);
++                    .touch_down(slot, pos, geom, zone_config);
+                 if self.niri.config.borrow().gestures.debug_log {
+                     info!(
+                         "gesture-debug: edge-swipe candidate down slot={} pos=({:.0},{:.0}) zone={zone:?}",
+diff --git a/src/input/touch_edge_swipe.rs b/src/input/touch_edge_swipe.rs
+index a69ead2c..0fbb9676 100644
+--- a/src/input/touch_edge_swipe.rs
++++ b/src/input/touch_edge_swipe.rs
+@@ -1,10 +1,11 @@
+ //! Single-finger edge and corner swipe gestures.
+ //!
+-//! A finger starting within `EDGE_ZONE_PX` of an output edge and swiping inward past
+-//! `TRIGGER_PX` fires the action bound to that zone; a finger starting in a corner square and
+-//! swiping diagonally inward past `CORNER_TRIGGER_PX` on both axes fires the corner's action.
+-//! A grab swallows the remaining touch events so surfaces under the finger don't receive a
+-//! stray drag.
++//! A finger starting within the edge size of an output edge and swiping inward past the edge
++//! trigger distance fires the action bound to that zone. A finger starting in a bound corner
++//! square and swiping diagonally inward past the corner trigger distance on both axes fires
++//! the corner's action. A grab swallows the remaining touch events so surfaces under the
++//! finger don't receive a stray drag. The sizes and distances come from
++//! `touchscreen-edge-swipe` and `touchscreen-corner-swipe` (see [`ZoneConfig`]).
+ 
+ use smithay::backend::input::TouchSlot;
+ use smithay::input::touch::{
+@@ -12,25 +13,123 @@ use smithay::input::touch::{
+     TouchGrab, TouchInnerHandle, UpEvent,
+ };
+ use smithay::input::SeatHandler;
+-use smithay::utils::{Logical, Point, Rectangle, Serial};
++use smithay::utils::{Logical, Point, Rectangle, Serial, Size};
+ 
+ use crate::niri::State;
+ 
+-/// How close to a screen edge (logical pixels) a touch must start to count as an edge swipe.
+-/// Corner zones are the `EDGE_ZONE_PX`-sided squares where two adjacent edge strips overlap.
+-const EDGE_ZONE_PX: f64 = 48.0;
++/// The zone sizes, trigger distances and bound zones that classify a swipe.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct ZoneConfig {
++    /// Width of each edge strip.
++    pub edge_size: f64,
++    /// Inward movement that triggers an edge swipe.
++    pub edge_trigger: f64,
++    /// Side of each corner square.
++    pub corner_size: f64,
++    /// Inward movement on each axis that triggers a corner swipe.
++    pub corner_trigger: f64,
++    /// Which corners have an action: top-left, top-right, bottom-left,
++    /// bottom-right. Only these claim their square.
++    pub bound_corners: [bool; 4],
++    /// Which edges have an action: bottom, top, left, right. Unbound edges
++    /// still classify (and so block nothing), but the overlay draws them
++    /// fainter.
++    pub bound_edges: [bool; 4],
++}
+ 
+-/// Inward movement (logical pixels) required to trigger an edge swipe.
+-const TRIGGER_PX: f64 = 40.0;
++impl ZoneConfig {
++    pub fn from_config(gestures: &niri_config::Gestures) -> Self {
++        let edges = &gestures.touchscreen_edge_swipe;
++        let corners = &gestures.touchscreen_corner_swipe;
++        Self {
++            edge_size: edges.size,
++            edge_trigger: edges.trigger_distance,
++            corner_size: corners.size,
++            corner_trigger: corners.trigger_distance,
++            bound_corners: [
++                corners.top_left.is_some(),
++                corners.top_right.is_some(),
++                corners.bottom_left.is_some(),
++                corners.bottom_right.is_some(),
++            ],
++            bound_edges: [
++                edges.bottom.is_some(),
++                edges.top.is_some(),
++                edges.left.is_some(),
++                edges.right.is_some(),
++            ],
++        }
++    }
+ 
+-/// Per-axis inward movement (logical pixels) required to trigger a corner swipe, on BOTH
+-/// axes — a mostly-straight swipe near a corner fires nothing on purpose. Half of
+-/// `TRIGGER_PX`: a 45-degree diagonal covering the same on-screen distance as a straight
+-/// edge swipe.
+-const CORNER_TRIGGER_PX: f64 = TRIGGER_PX / 2.0;
++    fn corner_bound(&self, zone: SwipeZone) -> bool {
++        match zone {
++            SwipeZone::TopLeft => self.bound_corners[0],
++            SwipeZone::TopRight => self.bound_corners[1],
++            SwipeZone::BottomLeft => self.bound_corners[2],
++            SwipeZone::BottomRight => self.bound_corners[3],
++            _ => false,
++        }
++    }
++
++    pub fn edge_bound(&self, zone: SwipeZone) -> bool {
++        match zone {
++            SwipeZone::Bottom => self.bound_edges[0],
++            SwipeZone::Top => self.bound_edges[1],
++            SwipeZone::Left => self.bound_edges[2],
++            SwipeZone::Right => self.bound_edges[3],
++            _ => false,
++        }
++    }
++
++    /// The zones of an output of `size`, as output-relative rectangles that do
++    /// not overlap where they classify differently: each bound corner square,
++    /// then each edge strip without the bound corner squares at its ends. Where
++    /// two edge strips cross at an unbound corner, the classification order
++    /// (top and bottom before left and right) decides, and the side strips are
++    /// shortened to match.
++    pub fn rects(&self, size: Size<f64, Logical>) -> Vec<(SwipeZone, Rectangle<f64, Logical>)> {
++        let (width, height) = (size.w, size.h);
++        let corner = self.corner_size.min(width).min(height);
++        let edge = self.edge_size.min(width).min(height);
++        let mut rects = Vec::new();
++        for (zone, x, y) in [
++            (SwipeZone::TopLeft, 0., 0.),
++            (SwipeZone::TopRight, width - corner, 0.),
++            (SwipeZone::BottomLeft, 0., height - corner),
++            (SwipeZone::BottomRight, width - corner, height - corner),
++        ] {
++            if self.corner_bound(zone) {
++                rects.push((zone, Rectangle::new((x, y).into(), (corner, corner).into())));
++            }
++        }
++        let cut = |zone| if self.corner_bound(zone) { corner } else { 0. };
++        // Top and bottom strips: full width, minus bound corners.
++        for (zone, y, start_corner, end_corner) in [
++            (SwipeZone::Top, 0., SwipeZone::TopLeft, SwipeZone::TopRight),
++            (SwipeZone::Bottom, height - edge, SwipeZone::BottomLeft, SwipeZone::BottomRight),
++        ] {
++            let start = cut(start_corner);
++            let end = width - cut(end_corner);
++            if end > start {
++                rects.push((zone, Rectangle::new((start, y).into(), (end - start, edge).into())));
++            }
++        }
++        // Left and right strips: between the top and bottom zones.
++        for (zone, x, start_corner, end_corner) in [
++            (SwipeZone::Left, 0., SwipeZone::TopLeft, SwipeZone::BottomLeft),
++            (SwipeZone::Right, width - edge, SwipeZone::TopRight, SwipeZone::BottomRight),
++        ] {
++            let start = if self.corner_bound(start_corner) { corner } else { edge };
++            let end = height - if self.corner_bound(end_corner) { corner } else { edge };
++            if end > start {
++                rects.push((zone, Rectangle::new((x, start).into(), (edge, end - start).into())));
++            }
++        }
++        rects
++    }
++}
+ 
+ /// The zone a single-finger swipe started in, relative to the output the touch landed on.
+-/// Corners win when the start is within `EDGE_ZONE_PX` of two adjacent edges.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum SwipeZone {
+     Bottom,
+@@ -45,42 +144,64 @@ pub enum SwipeZone {
+ 
+ impl SwipeZone {
+     /// Classify a start position against an output's global-logical geometry. Returns `None`
+-    /// when the position is not in any edge zone. Corner zones take priority over edges;
+-    /// within ties the order is deterministic (top row before bottom, left before right) —
+-    /// only relevant for outputs smaller than `2 * EDGE_ZONE_PX`.
+-    pub fn classify(pos: Point<f64, Logical>, geom: Rectangle<f64, Logical>) -> Option<Self> {
+-        let near_left = pos.x - geom.loc.x <= EDGE_ZONE_PX;
+-        let near_right = geom.loc.x + geom.size.w - pos.x <= EDGE_ZONE_PX;
+-        let near_top = pos.y - geom.loc.y <= EDGE_ZONE_PX;
+-        let near_bottom = geom.loc.y + geom.size.h - pos.y <= EDGE_ZONE_PX;
+-
+-        match (near_top, near_bottom, near_left, near_right) {
+-            (true, _, true, _) => Some(Self::TopLeft),
+-            (true, _, _, true) => Some(Self::TopRight),
+-            (_, true, true, _) => Some(Self::BottomLeft),
+-            (_, true, _, true) => Some(Self::BottomRight),
+-            (_, true, _, _) => Some(Self::Bottom),
+-            (true, _, _, _) => Some(Self::Top),
+-            (_, _, true, _) => Some(Self::Left),
+-            (_, _, _, true) => Some(Self::Right),
+-            (false, false, false, false) => None,
++    /// when the position is not in any zone. A bound corner square takes priority over the
++    /// edges; an unbound corner has no zone. Among edges the order is top and bottom before
++    /// left and right (the corner area of an unbound corner), then top before bottom and left
++    /// before right (outputs smaller than two strips).
++    pub fn classify(
++        pos: Point<f64, Logical>,
++        geom: Rectangle<f64, Logical>,
++        config: &ZoneConfig,
++    ) -> Option<Self> {
++        let from_left = pos.x - geom.loc.x;
++        let from_right = geom.loc.x + geom.size.w - pos.x;
++        let from_top = pos.y - geom.loc.y;
++        let from_bottom = geom.loc.y + geom.size.h - pos.y;
++
++        let corner = |near_x: f64, near_y: f64, zone: SwipeZone| {
++            (near_x <= config.corner_size
++                && near_y <= config.corner_size
++                && config.corner_bound(zone))
++            .then_some(zone)
++        };
++        let corner_zone = corner(from_left, from_top, Self::TopLeft)
++            .or_else(|| corner(from_right, from_top, Self::TopRight))
++            .or_else(|| corner(from_left, from_bottom, Self::BottomLeft))
++            .or_else(|| corner(from_right, from_bottom, Self::BottomRight));
++        if corner_zone.is_some() {
++            return corner_zone;
++        }
++
++        let edge = config.edge_size;
++        if from_top <= edge {
++            Some(Self::Top)
++        } else if from_bottom <= edge {
++            Some(Self::Bottom)
++        } else if from_left <= edge {
++            Some(Self::Left)
++        } else if from_right <= edge {
++            Some(Self::Right)
++        } else {
++            None
+         }
+     }
+ 
+     /// Whether movement by `(dx, dy)` from the start position completes this zone's swipe.
+-    /// Edges: `TRIGGER_PX` inward with the inward axis dominant (`|inward| >= |along|`).
+-    /// Corners: `CORNER_TRIGGER_PX` inward on both axes (deliberately no dominance rule
+-    /// and no edge fallback).
+-    fn triggered(self, dx: f64, dy: f64) -> bool {
++    /// Edges: the edge trigger distance inward with the inward axis dominant
++    /// (`|inward| >= |along|`). Corners: the corner trigger distance inward on both axes
++    /// (deliberately no dominance rule and no edge fallback).
++    fn triggered(self, dx: f64, dy: f64, config: &ZoneConfig) -> bool {
++        let edge = config.edge_trigger;
++        let corner = config.corner_trigger;
+         match self {
+-            Self::Bottom => dy <= -TRIGGER_PX && dy.abs() >= dx.abs(),
+-            Self::Top => dy >= TRIGGER_PX && dy.abs() >= dx.abs(),
+-            Self::Left => dx >= TRIGGER_PX && dx.abs() >= dy.abs(),
+-            Self::Right => dx <= -TRIGGER_PX && dx.abs() >= dy.abs(),
+-            Self::TopLeft => dx >= CORNER_TRIGGER_PX && dy >= CORNER_TRIGGER_PX,
+-            Self::TopRight => dx <= -CORNER_TRIGGER_PX && dy >= CORNER_TRIGGER_PX,
+-            Self::BottomLeft => dx >= CORNER_TRIGGER_PX && dy <= -CORNER_TRIGGER_PX,
+-            Self::BottomRight => dx <= -CORNER_TRIGGER_PX && dy <= -CORNER_TRIGGER_PX,
++            Self::Bottom => dy <= -edge && dy.abs() >= dx.abs(),
++            Self::Top => dy >= edge && dy.abs() >= dx.abs(),
++            Self::Left => dx >= edge && dx.abs() >= dy.abs(),
++            Self::Right => dx <= -edge && dx.abs() >= dy.abs(),
++            Self::TopLeft => dx >= corner && dy >= corner,
++            Self::TopRight => dx <= -corner && dy >= corner,
++            Self::BottomLeft => dx >= corner && dy <= -corner,
++            Self::BottomRight => dx <= -corner && dy <= -corner,
+         }
+     }
+ }
+@@ -102,6 +223,8 @@ struct Tracked {
+     zone: SwipeZone,
+     /// Whether the gesture already fired; further motion is ignored until the finger lifts.
+     latched: bool,
++    /// The zone config at touch-down; fixed for the stroke.
++    config: ZoneConfig,
+ }
+ 
+ impl EdgeSwipeTracker {
+@@ -113,6 +236,7 @@ impl EdgeSwipeTracker {
+         slot: TouchSlot,
+         pos: Point<f64, Logical>,
+         output_geom: Rectangle<f64, Logical>,
++        config: ZoneConfig,
+     ) -> Option<SwipeZone> {
+         if self.tracked.is_some() {
+             // A second finger landed; this is not a clean single-finger gesture.
+@@ -120,7 +244,7 @@ impl EdgeSwipeTracker {
+             return None;
+         }
+ 
+-        let zone = SwipeZone::classify(pos, output_geom)?;
++        let zone = SwipeZone::classify(pos, output_geom, &config)?;
+         debug!(
+             "touch_edge_swipe: tracking zone {zone:?} from ({:.0},{:.0})",
+             pos.x, pos.y
+@@ -130,6 +254,7 @@ impl EdgeSwipeTracker {
+             start: pos,
+             zone,
+             latched: false,
++            config,
+         });
+         Some(zone)
+     }
+@@ -144,7 +269,7 @@ impl EdgeSwipeTracker {
+         let dx = pos.x - tracked.start.x;
+         let dy = pos.y - tracked.start.y;
+ 
+-        if tracked.zone.triggered(dx, dy) {
++        if tracked.zone.triggered(dx, dy, &tracked.config) {
+             tracked.latched = true;
+             debug!("touch_edge_swipe: {:?} swipe triggered", tracked.zone);
+             return Some(tracked.zone);
+@@ -276,11 +401,100 @@ mod tests {
+         Rectangle::new(Point::from((x, y)), Size::from((w, h)))
+     }
+ 
++    /// Every zone bound, with the original fixed sizes (48 px strips and
++    /// corners, 40 px edge trigger, 20 px corner trigger).
++    fn cfg() -> ZoneConfig {
++        ZoneConfig {
++            edge_size: 48.,
++            edge_trigger: 40.,
++            corner_size: 48.,
++            corner_trigger: 20.,
++            bound_corners: [true; 4],
++            bound_edges: [true; 4],
++        }
++    }
++
++    #[test]
++    fn unbound_corner_belongs_to_the_edges() {
++        let config = ZoneConfig {
++            bound_corners: [false, true, true, true],
++            ..cfg()
++        };
++        let g = geom(0., 0., 1000., 1280.);
++        // Top-left unbound: the corner area classifies as the top edge.
++        assert_eq!(SwipeZone::classify(pt(5.0, 5.0), g, &config), Some(SwipeZone::Top));
++        assert_eq!(SwipeZone::classify(pt(5.0, 100.0), g, &config), Some(SwipeZone::Left));
++        // Top-right still bound.
++        assert_eq!(
++            SwipeZone::classify(pt(995.0, 5.0), g, &config),
++            Some(SwipeZone::TopRight)
++        );
++    }
++
++    #[test]
++    fn corner_size_reaches_past_the_edge_strips() {
++        let g = geom(0., 0., 1000., 1280.);
++        // 90 px from both edges: outside the 48 px corner, inside a 96 px one.
++        assert_eq!(SwipeZone::classify(pt(90.0, 90.0), g, &cfg()), None);
++        let config = ZoneConfig {
++            corner_size: 96.,
++            ..cfg()
++        };
++        assert_eq!(
++            SwipeZone::classify(pt(90.0, 90.0), g, &config),
++            Some(SwipeZone::TopLeft)
++        );
++        // Along the left strip, a bound 96 px corner claims the first 96 px.
++        assert_eq!(
++            SwipeZone::classify(pt(10.0, 95.0), g, &config),
++            Some(SwipeZone::TopLeft)
++        );
++        assert_eq!(SwipeZone::classify(pt(10.0, 97.0), g, &config), Some(SwipeZone::Left));
++    }
++
++    #[test]
++    fn trigger_distances_are_configurable() {
++        let config = ZoneConfig {
++            edge_trigger: 100.,
++            corner_trigger: 50.,
++            ..cfg()
++        };
++        let g = geom(0., 0., 1000., 1280.);
++        let mut tracker = EdgeSwipeTracker::default();
++        tracker.touch_down(slot(0), pt(10.0, 640.0), g, config);
++        assert_eq!(tracker.touch_motion(slot(0), pt(109.0, 640.0)), None);
++        assert_eq!(tracker.touch_motion(slot(0), pt(110.0, 640.0)), Some(SwipeZone::Left));
++
++        let mut tracker = EdgeSwipeTracker::default();
++        tracker.touch_down(slot(0), pt(10.0, 10.0), g, config);
++        assert_eq!(tracker.touch_motion(slot(0), pt(59.0, 60.0)), None);
++        assert_eq!(tracker.touch_motion(slot(0), pt(60.0, 60.0)), Some(SwipeZone::TopLeft));
++    }
++
++    #[test]
++    fn rects_match_classification() {
++        let config = ZoneConfig {
++            corner_size: 96.,
++            bound_corners: [true, false, false, true],
++            ..cfg()
++        };
++        let size = Size::from((1000., 1280.));
++        let g = geom(0., 0., 1000., 1280.);
++        let rects = config.rects(size);
++        // 2 bound corners and 4 edge strips.
++        assert_eq!(rects.len(), 6);
++        // The centre of every rectangle classifies as its zone.
++        for (zone, rect) in &rects {
++            let centre = rect.loc + Point::from((rect.size.w / 2., rect.size.h / 2.));
++            assert_eq!(SwipeZone::classify(centre, g, &config), Some(*zone), "{rect:?}");
++        }
++    }
++
+     #[test]
+     fn swipe_up_from_bottom_edge_triggers() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Bottom)
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(500.0, 1240.0)), None);
+@@ -296,7 +510,7 @@ mod tests {
+     fn swipe_down_from_top_edge_triggers() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(500.0, 10.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(500.0, 10.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Top)
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(500.0, 30.0)), None);
+@@ -310,7 +524,7 @@ mod tests {
+     fn swipe_right_from_left_edge_triggers() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(10.0, 640.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(10.0, 640.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Left)
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(30.0, 640.0)), None);
+@@ -324,7 +538,7 @@ mod tests {
+     fn swipe_left_from_right_edge_triggers() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(990.0, 640.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(990.0, 640.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Right)
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(955.0, 640.0)), None);
+@@ -337,14 +551,14 @@ mod tests {
+     #[test]
+     fn wrong_direction_does_not_trigger() {
+         let mut tracker = EdgeSwipeTracker::default();
+-        tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.));
++        tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.), cfg());
+         // Downward motion from the bottom edge.
+         assert_eq!(tracker.touch_motion(slot(0), pt(500.0, 1300.0)), None);
+         // Mostly-horizontal movement past the threshold.
+         assert_eq!(tracker.touch_motion(slot(0), pt(700.0, 1240.0)), None);
+ 
+         let mut tracker = EdgeSwipeTracker::default();
+-        tracker.touch_down(slot(0), pt(10.0, 640.0), geom(0., 0., 1000., 1280.));
++        tracker.touch_down(slot(0), pt(10.0, 640.0), geom(0., 0., 1000., 1280.), cfg());
+         // Leftward motion from the left edge.
+         assert_eq!(tracker.touch_motion(slot(0), pt(-30.0, 640.0)), None);
+     }
+@@ -355,7 +569,7 @@ mod tests {
+ 
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(10.0, 10.0), g),
++            tracker.touch_down(slot(0), pt(10.0, 10.0), g, cfg()),
+             Some(SwipeZone::TopLeft)
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(25.0, 25.0)), None);
+@@ -366,7 +580,7 @@ mod tests {
+ 
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(990.0, 10.0), g),
++            tracker.touch_down(slot(0), pt(990.0, 10.0), g, cfg()),
+             Some(SwipeZone::TopRight)
+         );
+         assert_eq!(
+@@ -376,7 +590,7 @@ mod tests {
+ 
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(10.0, 1270.0), g),
++            tracker.touch_down(slot(0), pt(10.0, 1270.0), g, cfg()),
+             Some(SwipeZone::BottomLeft)
+         );
+         assert_eq!(
+@@ -386,7 +600,7 @@ mod tests {
+ 
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(990.0, 1270.0), g),
++            tracker.touch_down(slot(0), pt(990.0, 1270.0), g, cfg()),
+             Some(SwipeZone::BottomRight)
+         );
+         assert_eq!(
+@@ -399,7 +613,7 @@ mod tests {
+     fn mostly_straight_swipe_near_corner_does_not_trigger() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(10.0, 1270.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(10.0, 1270.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::BottomLeft)
+         );
+         // Mostly-horizontal: dy too small for the corner, dominance fails the bottom edge.
+@@ -410,7 +624,7 @@ mod tests {
+         // Mostly-vertical mirror.
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(10.0, 1270.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(10.0, 1270.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::BottomLeft)
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(25.0, 1000.0)), None);
+@@ -419,11 +633,11 @@ mod tests {
+     #[test]
+     fn corner_zone_wins_over_edges() {
+         assert_eq!(
+-            SwipeZone::classify(pt(5.0, 5.0), geom(0., 0., 1000., 1280.)),
++            SwipeZone::classify(pt(5.0, 5.0), geom(0., 0., 1000., 1280.), &cfg()),
+             Some(SwipeZone::TopLeft)
+         );
+         assert_eq!(
+-            SwipeZone::classify(pt(995.0, 1275.0), geom(0., 0., 1000., 1280.)),
++            SwipeZone::classify(pt(995.0, 1275.0), geom(0., 0., 1000., 1280.), &cfg()),
+             Some(SwipeZone::BottomRight)
+         );
+     }
+@@ -432,19 +646,19 @@ mod tests {
+     fn touch_outside_edge_zone_ignored() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(500.0, 1000.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(500.0, 1000.0), geom(0., 0., 1000., 1280.), cfg()),
+             None
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(500.0, 900.0)), None);
+ 
+         // Zone boundary: exactly 48px from the bottom edge arms, 49px does not.
+         assert_eq!(
+-            tracker.touch_down(slot(1), pt(500.0, 1232.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(1), pt(500.0, 1232.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Bottom)
+         );
+         tracker.touch_up(slot(1));
+         assert_eq!(
+-            tracker.touch_down(slot(1), pt(500.0, 1231.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(1), pt(500.0, 1231.0), geom(0., 0., 1000., 1280.), cfg()),
+             None
+         );
+     }
+@@ -453,11 +667,11 @@ mod tests {
+     fn second_finger_aborts() {
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Bottom)
+         );
+         assert_eq!(
+-            tracker.touch_down(slot(1), pt(600.0, 1270.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(1), pt(600.0, 1270.0), geom(0., 0., 1000., 1280.), cfg()),
+             None
+         );
+         assert_eq!(tracker.touch_motion(slot(0), pt(500.0, 1200.0)), None);
+@@ -466,14 +680,14 @@ mod tests {
+     #[test]
+     fn rearms_after_finger_lifts() {
+         let mut tracker = EdgeSwipeTracker::default();
+-        tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.));
++        tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.), cfg());
+         assert_eq!(
+             tracker.touch_motion(slot(0), pt(500.0, 1220.0)),
+             Some(SwipeZone::Bottom)
+         );
+         tracker.touch_up(slot(0));
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(500.0, 1270.0), geom(0., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Bottom)
+         );
+         assert_eq!(
+@@ -486,25 +700,25 @@ mod tests {
+     fn geometry_is_per_output() {
+         // The same global point is 10px from the second output's left edge...
+         assert_eq!(
+-            SwipeZone::classify(pt(1930.0, 700.0), geom(1920., 0., 1000., 1280.)),
++            SwipeZone::classify(pt(1930.0, 700.0), geom(1920., 0., 1000., 1280.), &cfg()),
+             Some(SwipeZone::Left)
+         );
+         // ...and mid-screen on the first output (classify assumes the point
+         // lies inside the geometry it is given, as output_under() guarantees).
+         assert_eq!(
+-            SwipeZone::classify(pt(1000.0, 700.0), geom(0., 0., 1920., 1280.)),
++            SwipeZone::classify(pt(1000.0, 700.0), geom(0., 0., 1920., 1280.), &cfg()),
+             None
+         );
+         // Right edge of the first output.
+         assert_eq!(
+-            SwipeZone::classify(pt(1910.0, 700.0), geom(0., 0., 1920., 1280.)),
++            SwipeZone::classify(pt(1910.0, 700.0), geom(0., 0., 1920., 1280.), &cfg()),
+             Some(SwipeZone::Right)
+         );
+ 
+         // End-to-end against the second output's geometry.
+         let mut tracker = EdgeSwipeTracker::default();
+         assert_eq!(
+-            tracker.touch_down(slot(0), pt(1930.0, 700.0), geom(1920., 0., 1000., 1280.)),
++            tracker.touch_down(slot(0), pt(1930.0, 700.0), geom(1920., 0., 1000., 1280.), cfg()),
+             Some(SwipeZone::Left)
+         );
+         assert_eq!(
+diff --git a/src/niri.rs b/src/niri.rs
+index e80cec59..98c25450 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -398,6 +398,7 @@ pub struct Niri {
+     pub screenshot_ui: ScreenshotUi,
+     pub config_error_notification: ConfigErrorNotification,
+     pub touch_points: TouchPoints,
++    pub swipe_zones_overlay: crate::ui::swipe_zones::SwipeZonesOverlay,
+     pub hotkey_overlay: HotkeyOverlay,
+     pub exit_confirm_dialog: ExitConfirmDialog,
+ 
+@@ -2619,6 +2620,7 @@ impl Niri {
+             screenshot_ui,
+             config_error_notification,
+             touch_points,
++            swipe_zones_overlay: Default::default(),
+             hotkey_overlay,
+             exit_confirm_dialog,
+ 
+@@ -4267,6 +4269,20 @@ impl Niri {
+             }
+         }
+ 
++        // Next, the swipe zone overlay.
++        if self.config.borrow().gestures.show_swipe_zones {
++            if let Some(geometry) = self.global_space.output_geometry(output) {
++                let zone_config = crate::input::touch_edge_swipe::ZoneConfig::from_config(
++                    &self.config.borrow().gestures,
++                );
++                self.swipe_zones_overlay.render(
++                    &zone_config,
++                    geometry.size.to_f64(),
++                    &mut |elem| push(elem.into()),
++                );
++            }
++        }
++
+         // If the session is locked, draw the lock surface.
+         if self.is_locked() {
+             if let Some(surface) = state.lock_surface.as_ref() {
+diff --git a/src/ui/mod.rs b/src/ui/mod.rs
+index 7dbec8dc..9ac9ba94 100644
+--- a/src/ui/mod.rs
++++ b/src/ui/mod.rs
+@@ -4,4 +4,5 @@ pub mod hotkey_overlay;
+ pub mod mru;
+ pub mod screen_transition;
+ pub mod screenshot_ui;
++pub mod swipe_zones;
+ pub mod touch_points;
+diff --git a/src/ui/swipe_zones.rs b/src/ui/swipe_zones.rs
+new file mode 100644
+index 00000000..960e013c
+--- /dev/null
++++ b/src/ui/swipe_zones.rs
+@@ -0,0 +1,76 @@
++//! Debug overlay for the touchscreen edge and corner swipe zones
++//! (`gestures { show-swipe-zones }`).
++//!
++//! It draws each zone as a translucent rectangle, from the same
++//! [`ZoneConfig::rects`] that the classifier agrees with: bound corners in
++//! orange, bound edges in blue, unbound edges in faint grey. Unbound corners
++//! have no zone, so they show the edges that own their area.
++
++use std::cell::RefCell;
++
++use smithay::backend::renderer::element::Kind;
++use smithay::backend::renderer::Color32F;
++use smithay::utils::{Logical, Size};
++
++use crate::input::touch_edge_swipe::{SwipeZone, ZoneConfig};
++use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
++
++/// Bound corner zones: orange, so they stand out from the edges next to them.
++const CORNER_COLOR: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
++/// Bound edge zones: blue.
++const EDGE_COLOR: [f32; 4] = [0.2, 0.5, 1.0, 1.0];
++/// Unbound edge zones: grey. They classify touches but fire nothing.
++const UNBOUND_EDGE_COLOR: [f32; 4] = [0.6, 0.6, 0.6, 1.0];
++/// Opacity of a bound zone: enough to see the size, with the content still
++/// readable under it.
++const BOUND_ALPHA: f32 = 0.35;
++/// Opacity of an unbound edge zone.
++const UNBOUND_ALPHA: f32 = 0.12;
++
++#[derive(Debug, Default)]
++pub struct SwipeZonesOverlay {
++    /// One buffer per rectangle, reused between frames so an unchanged
++    /// overlay causes no damage.
++    buffers: RefCell<Vec<SolidColorBuffer>>,
++}
++
++impl SwipeZonesOverlay {
++    pub fn render(
++        &self,
++        config: &ZoneConfig,
++        output_size: Size<f64, Logical>,
++        push: &mut dyn FnMut(SolidColorRenderElement),
++    ) {
++        let rects = config.rects(output_size);
++        let mut buffers = self.buffers.borrow_mut();
++        for (index, (zone, rect)) in rects.into_iter().enumerate() {
++            let is_corner = matches!(
++                zone,
++                SwipeZone::TopLeft
++                    | SwipeZone::TopRight
++                    | SwipeZone::BottomLeft
++                    | SwipeZone::BottomRight
++            );
++            let (color, alpha) = if is_corner {
++                (CORNER_COLOR, BOUND_ALPHA)
++            } else if config.edge_bound(zone) {
++                (EDGE_COLOR, BOUND_ALPHA)
++            } else {
++                (UNBOUND_EDGE_COLOR, UNBOUND_ALPHA)
++            };
++            let [red, green, blue, opacity] = color;
++            let color = Color32F::new(red, green, blue, opacity);
++            if buffers.len() <= index {
++                buffers.push(SolidColorBuffer::new(rect.size, color));
++            }
++            let buffer = &mut buffers[index];
++            buffer.update(rect.size, color);
++            push(SolidColorRenderElement::from_buffer(
++                buffer,
++                rect.loc,
++                alpha,
++                Kind::Unspecified,
++            ));
++        }
++    }
++}
+-- 
+2.54.0
+

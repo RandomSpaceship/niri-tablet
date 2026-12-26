@@ -11,6 +11,10 @@ gestures {
     // finger. Remove the line to disable.
     show-touch-points "gestures"
 
+    // Draw the edge and corner swipe zones (tuning their sizes). Uncomment to
+    // enable.
+    // show-swipe-zones
+
     // Per-event gesture logging for bug reports ("gesture-debug:" lines,
     // info level, applies live from the next touch). Uncomment to enable.
     // debug-log
@@ -24,11 +28,11 @@ gestures {
 
         // What the drags do. Every drag slot takes the same modes on either
         // axis: "move-view", "workspace-switch", "resize-column" (width),
-        // "resize-height", or "none". Defaults: horizontal "move-view",
-        // vertical "workspace-switch". The *-more and hold drags are unbound
-        // by default. An unbound gesture goes to the app under the fingers.
+        // "resize-height", or "none". Nothing is bound by default, so this
+        // file binds both quick drags. An unbound gesture goes to the app
+        // under the fingers.
         horizontal-swipe "resize-column"
-        // vertical-swipe "workspace-switch"
+        vertical-swipe "workspace-switch"
         // swipe-more-horizontal "resize-column"
         // swipe-more-vertical "resize-height"
 
@@ -71,18 +75,24 @@ gestures {
     // One finger swiping inward from a screen edge. Taps and short drags in
     // the strip still reach apps. Don't bind an edge covered by a
     // swipe-driven panel (e.g. a notification pull-down): it would fire
-    // mid-drag.
+    // mid-drag. `size` is the strip width and `trigger-distance` the inward
+    // movement, in logical pixels.
     touchscreen-edge-swipe {
+        // size 48
+        // trigger-distance 40
         bottom { spawn-sh "~/.local/bin/niri-osk.sh"; }
         top { toggle-overview; }
         left { focus-column-left; }
         right { focus-column-right; }
     }
 
-    // One finger swiping diagonally inward from a corner. Mostly straight
-    // swipes near a corner do nothing on purpose, so the edges stay usable.
-    // Unbound by default: uncomment to bind a corner.
+    // One finger swiping diagonally inward from a corner. A bound corner owns
+    // a `size` square (96 by default) where mostly straight swipes do nothing
+    // on purpose. An unbound corner belongs to its edges. Unbound by default:
+    // uncomment to bind a corner.
     // touchscreen-corner-swipe {
+    //     size 96
+    //     trigger-distance 20
     //     top-left { maximize-column; }
     //     top-right { toggle-overview; }
     //     bottom-left { spawn "foot"; }

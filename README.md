@@ -42,10 +42,9 @@ any niri action, same as keybinds. Change the file as you see fit.
 | **Corner swipes** | |
 | one finger, swiping diagonally from a corner | unbound on purpose: pick your own (examples commented in the config) |
 
-Two footnotes. With no `gestures {}` config at all, only the two animated
-swipes do anything (the compiled defaults). The 3-finger tap has no default.
-Everything else above comes from the config file, which is the point of
-shipping it. And touchpad behavior is untouched.
+Two footnotes. With no `gestures {}` config at all, no gesture does anything.
+Everything above comes from the config file, which is the point of shipping
+it. And touchpad behavior is untouched.
 
 Prefer picking actions over editing KDL? `niri-tablet-easysetup/` in the
 repo is a small GTK app that does exactly that: it loads your current
@@ -152,7 +151,7 @@ niri has no native touchscreen gestures (see the upstream
 [discussion](https://github.com/niri-wm/niri/discussions/463)). This repo
 maintains a small patch series on top of a current niri release:
 
-- **`pkg/`** - the Arch PKGBUILD plus the 22 patches (`git am`-able, authorship
+- **`pkg/`** - the Arch PKGBUILD plus the 23 patches (`git am`-able, authorship
   preserved) sitting next to it, as makepkg requires: animated multi-finger
   swipes reusing niri's touchpad gesture pipeline, taps and discrete
   flicks at one finger more than the base count (3 or 4), hold-swipes,
@@ -160,7 +159,8 @@ maintains a small patch series on top of a current niri release:
   resolves, then cancelled client-side for a bound gesture or replayed for an
   unbound one), independent gesture slots with the same drag modes on every
   slot (move-view, workspace-switch, resize-column, resize-height), still-hold
-  taps, configurable gesture times,
+  taps, configurable gesture times, configurable edge and corner zone sizes with
+  an overlay that shows them,
   single-finger edge and corner swipes (8 zones, any action), a horizontal-swipe mode that resizes the
   focused window's width live (on by default in the shipped config), touch
   point visualization, clean recovery when a touch device disappears
