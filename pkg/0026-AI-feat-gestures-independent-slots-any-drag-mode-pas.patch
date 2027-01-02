@@ -1,7 +1,7 @@
-From 88d16edbc1e0b5064417cd73cd77eb7263afb559 Mon Sep 17 00:00:00 2001
+From ce3f2854ebfb32467e3d37f3533ac6699afab7f1 Mon Sep 17 00:00:00 2001
 From: James N <59348282+RandomSpaceship@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 08:35:08 +1000
-Subject: [PATCH] [AI] feat(gestures): independent slots, any drag mode,
+Subject: [PATCH 26/28] [AI] feat(gestures): independent slots, any drag mode,
  pass-through
 
 Unbound gesture slots no longer fall back or have defaults; their touches
@@ -11,15 +11,15 @@ and resize-height.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01G4Z5pduvm1wrrrLwsMBTUz
 ---
- docs/wiki/Configuration:-Gestures.md |   75 +-
- docs/wiki/Gestures.md                |    4 +-
- niri-config/src/gestures.rs          |  423 ++++++++---
- niri-config/src/lib.rs               |  168 ++++-
- src/input/mod.rs                     | 1021 ++++++++++++++------------
- src/input/touch_ownership.rs         |   54 ++
- src/input/touch_swipe_grab.rs        |  389 ++++------
- src/niri.rs                          |   13 +-
- 8 files changed, 1281 insertions(+), 866 deletions(-)
+ docs/wiki/Configuration:-Gestures.md |  75 +-
+ docs/wiki/Gestures.md                |   4 +-
+ niri-config/src/gestures.rs          | 423 +++++++++---
+ niri-config/src/lib.rs               | 168 ++++-
+ src/input/mod.rs                     | 977 +++++++++++++++------------
+ src/input/touch_ownership.rs         |  54 ++
+ src/input/touch_swipe_grab.rs        | 389 +++++------
+ src/niri.rs                          |  18 +-
+ 8 files changed, 1268 insertions(+), 840 deletions(-)
  create mode 100644 src/input/touch_ownership.rs
 
 diff --git a/docs/wiki/Configuration:-Gestures.md b/docs/wiki/Configuration:-Gestures.md
@@ -131,10 +131,10 @@ index 72dd9689..25f474c1 100644
  }
  ```
 diff --git a/docs/wiki/Gestures.md b/docs/wiki/Gestures.md
-index c3475eab..3c2519d8 100644
+index f14643c2..5b09dc9c 100644
 --- a/docs/wiki/Gestures.md
 +++ b/docs/wiki/Gestures.md
-@@ -82,8 +82,10 @@ Move the view horizontally with three-finger horizontal swipes on the touchscree
+@@ -94,8 +94,10 @@ Move the view horizontally with three-finger horizontal swipes on the touchscree
  <sup>Since: 26.04</sup>
  
  With `touchscreen-swipe { horizontal-swipe "resize-column" }`, horizontal
@@ -147,7 +147,7 @@ index c3475eab..3c2519d8 100644
  See [`touchscreen-swipe`](./Configuration:-Gestures.md#touchscreen-swipe).
  
 diff --git a/niri-config/src/gestures.rs b/niri-config/src/gestures.rs
-index fc285f72..814d21cf 100644
+index 54308f6d..21434b5b 100644
 --- a/niri-config/src/gestures.rs
 +++ b/niri-config/src/gestures.rs
 @@ -82,25 +82,156 @@ pub enum ShowTouchPoints {
@@ -675,7 +675,7 @@ index fc285f72..814d21cf 100644
  }
  
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
-index 17faf06d..cb94c3fe 100644
+index 74805173..bd6995e2 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
 @@ -49,7 +49,9 @@ pub use crate::appearance::*;
@@ -689,7 +689,7 @@ index 17faf06d..cb94c3fe 100644
  pub use crate::input::{Input, ModKey, ScrollMethod, TrackLayout, WarpMouseToFocusMode, Xkb};
  pub use crate::layer_rule::LayerRule;
  pub use crate::layout::*;
-@@ -720,28 +722,131 @@ mod tests {
+@@ -1210,28 +1212,131 @@ mod tests {
      }
  
      #[test]
@@ -829,7 +829,7 @@ index 17faf06d..cb94c3fe 100644
          );
      }
  
-@@ -772,10 +877,10 @@ mod tests {
+@@ -1262,10 +1367,10 @@ mod tests {
          assert_eq!(swipe.fingers, 4);
          assert_eq!(swipe.tap, Some(Action::FocusColumnLeft));
          assert_eq!(swipe.tap_more, Some(Action::ToggleOverview));
@@ -844,7 +844,7 @@ index 17faf06d..cb94c3fe 100644
  
          // Anything outside 3..=4 is a hard parse error.
          for text in [
-@@ -1820,16 +1925,35 @@ mod tests {
+@@ -2347,16 +2452,35 @@ mod tests {
                  touchscreen_swipe: TouchscreenSwipe {
                      off: false,
                      fingers: 3,
@@ -890,38 +890,30 @@ index 17faf06d..cb94c3fe 100644
                          right: None,
                          up: None,
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index 599ed70c..a2662e0c 100644
+index 255a4c36..b921bc55 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -8,7 +8,7 @@ use calloop::timer::{TimeoutAction, Timer};
+@@ -8,7 +8,7 @@ use calloop::RegistrationToken;
  use input::event::gesture::GestureEventCoordinates as _;
  use niri_config::{
-     Action, Bind, Binds, Config, Key, ModKey, Modifiers, MruDirection, ShowTouchPoints,
--    SwitchBinds, Trigger,
-+    SwipeBinding, SwitchBinds, Trigger,
+     Action, Bind, Binds, BoundAction, Config, Key, ModKey, Modifiers, MruDirection, MruFilter,
+-    MruScope, ShowTouchPoints, SwitchBinds, Trigger, WorkspaceReference,
++    MruScope, ShowTouchPoints, SwipeBinding, SwitchBinds, Trigger, WorkspaceReference,
  };
  use niri_ipc::LayoutSwitchTarget;
  use smithay::backend::input::{
-@@ -17,7 +17,7 @@ use smithay::backend::input::{
-     InputEvent, KeyState, KeyboardKeyEvent, Keycode, MouseButton, PointerAxisEvent,
-     PointerButtonEvent, PointerMotionEvent, ProximityState, Switch, SwitchState, SwitchToggleEvent,
-     TabletToolButtonEvent, TabletToolEvent, TabletToolProximityEvent, TabletToolTipEvent,
--    TabletToolTipState, TouchEvent,
-+    TabletToolTipState, TouchEvent, TouchSlot,
- };
- use smithay::backend::libinput::LibinputInputBackend;
- use smithay::input::dnd::DnDGrab;
-@@ -30,7 +30,7 @@ use smithay::input::pointer::{
- };
+@@ -34,7 +34,8 @@ use smithay::input::pointer::{
+ use smithay::input::tablet::tool::GrabStartData as TabletToolGrabStartData;
+ use smithay::input::tablet::{TabletDescriptor, TabletSeatHandler, TabletSeatTrait};
  use smithay::input::touch::{
-     DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, TouchDownGrab,
--    UpEvent,
-+    TouchHandle, UpEvent,
+-    DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, UpEvent,
++    DownEvent, GrabStartData as TouchGrabStartData, MotionEvent as TouchMotionEvent, TouchHandle,
++    UpEvent,
  };
- use smithay::input::SeatHandler;
+ use smithay::input::{tablet, SeatHandler};
  use smithay::output::Output;
-@@ -42,8 +42,9 @@ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerCons
- use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
+@@ -47,8 +48,9 @@ use smithay::wayland::shell::wlr_layer::{self, Layer};
+ use smithay::wayland::virtual_keyboard::VirtualKeyboardDevice;
  use touch_edge_swipe::{EdgeSwipeGrab, SwipeZone};
  use touch_overview_grab::TouchOverviewGrab;
 -use touch_swipe_grab::TouchSwipeGrab;
@@ -932,15 +924,15 @@ index 599ed70c..a2662e0c 100644
  
  use self::move_grab::MoveGrab;
  use self::pick_color_grab::PickColorGrab;
-@@ -71,6 +72,7 @@ pub mod spatial_movement_grab;
- pub mod swipe_tracker;
+@@ -84,6 +86,7 @@ pub mod swipe_tracker;
+ pub mod touch_down_grab;
  pub mod touch_edge_swipe;
  pub mod touch_overview_grab;
 +pub mod touch_ownership;
- pub mod touch_resize_grab;
  pub mod touch_swipe_grab;
  pub mod touch_swipe_tracker;
-@@ -277,44 +279,19 @@ impl State {
+ 
+@@ -348,27 +351,19 @@ impl State {
              // The device can vanish mid-gesture (e.g. a USB touchscreen
              // crash-looping and re-enumerating). No lifts or cancels will
              // ever arrive for its slots, so without this the gesture state
@@ -960,26 +952,9 @@ index 599ed70c..a2662e0c 100644
 +            // synthetic lifts, drop any grabs, and reset the trackers. Must
 +            // run before the seat touch removal below, which destroys the
 +            // handle.
-+            self.end_client_touches();
++            self.end_client_touches(InputTime::now());
              if let Some(handle) = self.niri.seat.get_touch() {
--                // While one of our grabs is active nothing is client-visible;
--                // handle.cancel() below releases the grab instead (same
--                // reasoning as on_touch_cancel).
--                if !handle.is_grabbed() {
--                    let time = get_monotonic_time().as_millis() as u32;
--                    for slot in self.niri.touch_swipe_tracker.slots().collect::<Vec<_>>() {
--                        let serial = SERIAL_COUNTER.next_serial();
--                        handle.up(
--                            self,
--                            &UpEvent {
--                                slot,
--                                serial,
--                                time,
--                            },
--                        );
--                    }
--                    handle.frame(self);
--                }
+-                self.end_client_touches(InputTime::now(), None);
                  handle.cancel(self);
              }
 -            self.niri.touch_swipe_tracker.reset();
@@ -995,7 +970,54 @@ index 599ed70c..a2662e0c 100644
  
              if self.niri.touch.is_empty() {
                  self.niri.seat.remove_touch();
-@@ -4116,6 +4093,250 @@ impl State {
+@@ -994,45 +989,12 @@ impl State {
+         }
+     }
+ 
+-    /// Finish client-visible touches before cancelling grabs or taking ownership.
+-    ///
+-    /// Smithay's implicit TouchDownGrab still delivers to the client, unlike our
+-    /// compositor grabs. Its cancel path skips slots whose events have already
+-    /// been frame-flushed, so use balanced lifts and a frame for those touches.
+-    fn end_client_touches(&mut self, time: InputTime, exclude_slot: Option<TouchSlot>) {
+-        let Some(handle) = self.niri.seat.get_touch() else {
+-            return;
+-        };
+-        let client_delivery = !handle.is_grabbed()
+-            || handle
+-                .with_grab(|_, grab| grab.as_any().is::<TouchDownGrab<State>>())
+-                .unwrap_or(false);
+-        if !client_delivery {
+-            return;
+-        }
+-        let slots: Vec<_> = self
+-            .niri
+-            .touch_swipe_tracker
+-            .slots()
+-            .filter(|slot| Some(*slot) != exclude_slot)
+-            .collect();
+-        if slots.is_empty() {
+-            return;
+-        }
+-        handle.unset_grab(self);
+-        for slot in slots {
+-            let serial = SERIAL_COUNTER.next_serial();
+-            handle.up(self, &UpEvent { slot, serial, time });
+-        }
+-        handle.frame(self);
+-    }
+-
+     pub fn do_action(&mut self, action: Action, allow_when_locked: bool, time: InputTime) {
+         if self.niri.is_locked() && !(allow_when_locked || allowed_when_locked(&action)) {
+             return;
+         }
+ 
+-        self.end_client_touches(time, None);
++        self.end_client_touches(time);
+         if let Some(touch) = self.niri.seat.get_touch() {
+             touch.cancel(self);
+         }
+@@ -5051,6 +5013,242 @@ impl State {
          self.niri.touch_swipe_tracker.set_debug_log(debug_log);
      }
  
@@ -1057,18 +1079,10 @@ index 599ed70c..a2662e0c 100644
 +    }
 +
 +    /// niri keeps a pending multi-finger sequence: drop the held events, and
-+    /// end the touches the app already saw with synthetic lift events — a
-+    /// clean, universal end for in-progress app gestures such as pinch-zoom
-+    /// and text selection. TouchHandle::cancel() cannot be used here: smithay
-+    /// skips slots whose events were already frame-flushed, so it would send
-+    /// nothing.
-+    fn own_pending_touches(&mut self) {
-+        let TouchOwnership::Pending { client_slots, .. } =
-+            std::mem::take(&mut self.niri.touch_ownership)
-+        else {
-+            return;
-+        };
-+        let Some(handle) = self.niri.seat.get_touch() else {
++    /// end the touches the app already saw, which is a clean, universal end for
++    /// in-progress app gestures such as pinch-zoom and text selection.
++    pub(crate) fn own_pending_touches(&mut self, time: InputTime) {
++        let TouchOwnership::Pending { client_slots, .. } = &self.niri.touch_ownership else {
 +            return;
 +        };
 +        if self.niri.config.borrow().gestures.debug_log {
@@ -1077,12 +1091,8 @@ index 599ed70c..a2662e0c 100644
 +                client_slots.len()
 +            );
 +        }
-+        let time = get_monotonic_time().as_millis() as u32;
-+        for slot in client_slots {
-+            let serial = SERIAL_COUNTER.next_serial();
-+            handle.up(self, &UpEvent { slot, serial, time });
-+        }
-+        handle.frame(self);
++        self.end_client_touches(time);
++        self.niri.touch_ownership = TouchOwnership::Normal;
 +    }
 +
 +    /// A pending multi-finger sequence resolved to nothing bound: replay the
@@ -1106,14 +1116,14 @@ index 599ed70c..a2662e0c 100644
 +                HeldTouch::Down {
 +                    slot,
 +                    location,
-+                    time_msec,
-+                } => self.deliver_touch_down(slot, location, time_msec),
++                    time,
++                } => self.deliver_touch_down(slot, location, time),
 +                HeldTouch::Motion {
 +                    slot,
 +                    location,
-+                    time_msec,
-+                } => self.deliver_touch_motion(slot, location, time_msec),
-+                HeldTouch::Up { slot, time_msec } => self.deliver_touch_up(slot, time_msec),
++                    time,
++                } => self.deliver_touch_motion(slot, location, time),
++                HeldTouch::Up { slot, time } => self.deliver_touch_up(slot, time),
 +                HeldTouch::Frame => {
 +                    if let Some(handle) = self.niri.seat.get_touch() {
 +                        handle.frame(self);
@@ -1126,29 +1136,33 @@ index 599ed70c..a2662e0c 100644
 +        }
 +    }
 +
-+    /// End the touches the app sees with synthetic lift events, for when no
-+    /// lifts will come for them (a hardware cancel, a removed device). See
-+    /// `own_pending_touches` for why TouchHandle::cancel() cannot do this.
-+    /// While one of our grabs is active nothing is client-visible; the
-+    /// caller's handle.cancel() releases the grab instead.
-+    fn end_client_touches(&mut self) {
++    /// End the touches the app sees with balanced synthetic lifts and a frame:
++    /// before an action runs, before niri takes the sequence, or when no lifts
++    /// will come for them (a hardware cancel, a removed device).
++    ///
++    /// TouchHandle::cancel() cannot do this: smithay skips slots whose events
++    /// were already frame-flushed, so it would send nothing. While one of our
++    /// grabs is active nothing is client-visible; the caller's
++    /// handle.cancel() releases the grab instead.
++    fn end_client_touches(&mut self, time: InputTime) {
 +        let Some(handle) = self.niri.seat.get_touch() else {
 +            return;
 +        };
-+        let slots = match &self.niri.touch_ownership {
-+            TouchOwnership::Pending { client_slots, .. } => client_slots.clone(),
++        if Self::has_real_touch_grab(&handle) {
++            return;
++        }
++        let slots = match &mut self.niri.touch_ownership {
++            // The app has not seen the held touches.
++            TouchOwnership::Pending { client_slots, .. } => std::mem::take(client_slots),
 +            TouchOwnership::Normal | TouchOwnership::PassThrough => {
-+                if Self::has_real_touch_grab(&handle) {
-+                    Vec::new()
-+                } else {
-+                    self.niri.touch_down_slots.clone()
-+                }
++                self.niri.touch_down_slots.clone()
 +            }
 +        };
 +        if slots.is_empty() {
 +            return;
 +        }
-+        let time = get_monotonic_time().as_millis() as u32;
++        // Drop the implicit grab, if any.
++        handle.unset_grab(self);
 +        for slot in slots {
 +            let serial = SERIAL_COUNTER.next_serial();
 +            handle.up(self, &UpEvent { slot, serial, time });
@@ -1223,7 +1237,7 @@ index 599ed70c..a2662e0c 100644
 +
 +        // niri owns the sequence from here. The grab swallows every later
 +        // event, so the app's touches must end now.
-+        self.own_pending_touches();
++        self.own_pending_touches(InputTime::now());
 +
 +        let tracker = std::mem::replace(
 +            &mut self.niri.touch_swipe_tracker,
@@ -1246,16 +1260,16 @@ index 599ed70c..a2662e0c 100644
      fn on_touch_down<I: InputBackend>(&mut self, evt: I::TouchDownEvent) {
          let Some(handle) = self.niri.seat.get_touch() else {
              return;
-@@ -4124,6 +4345,8 @@ impl State {
+@@ -5059,6 +5257,8 @@ impl State {
              return;
          };
          let slot = evt.slot();
-+        let time_msec = evt.time_msec();
-+        let timestamp = Duration::from_micros(evt.time());
++        let time = evt.time();
++        let timestamp = Duration::from_micros(time.micros());
  
-         self.sync_touch_debug_log();
+         self.niri.cancel_interrupted_release_binds();
  
-@@ -4138,76 +4361,75 @@ impl State {
+@@ -5079,65 +5279,80 @@ impl State {
              }
          }
  
@@ -1268,14 +1282,14 @@ index 599ed70c..a2662e0c 100644
 +
 +        match &mut self.niri.touch_ownership {
 +            TouchOwnership::PassThrough => {
-+                self.deliver_touch_down(slot, pos, time_msec);
++                self.deliver_touch_down(slot, pos, time);
 +                return;
 +            }
 +            TouchOwnership::Pending { held, .. } => {
 +                held.push(HeldTouch::Down {
 +                    slot,
 +                    location: pos,
-+                    time_msec,
++                    time,
 +                });
 +                // A finger that lands before recognition joins the gesture.
 +                self.niri.touch_swipe_tracker.touch_down(slot, pos, timestamp);
@@ -1286,10 +1300,15 @@ index 599ed70c..a2662e0c 100644
 +
          // Always feed touchscreen swipe gesture tracker — we need to track all
          // fingers even when smithay has an implicit touch grab on the surface.
--        self.niri
--            .touch_swipe_tracker
--            .touch_down(slot, pos, Duration::from_micros(evt.time()));
-+        self.niri.touch_swipe_tracker.touch_down(slot, pos, timestamp);
+         // While the session is locked no gesture processing happens at all:
+         // the tracker stays idle, so recognition cannot arm against the lock
+         // screen.
+         if !self.niri.is_locked() {
+-            self.niri
+-                .touch_swipe_tracker
+-                .touch_down(slot, pos, Duration::from_micros(evt.time().micros()));
++            self.niri.touch_swipe_tracker.touch_down(slot, pos, timestamp);
+         }
  
          // Gesture ownership: once enough fingers for a touchscreen gesture are
 -        // down, the compositor owns the whole sequence until the last finger
@@ -1300,9 +1319,9 @@ index 599ed70c..a2662e0c 100644
 -        // drag-selecting under a hold-swipe.
 -        let gestures_enabled =
 -            !self.niri.config.borrow().gestures.touchscreen_swipe.off;
--        // Smithay installs an implicit TouchDownGrab on every delivered
--        // touch-down (it keeps the touch focused on the grabbed surface until
--        // all points release), so `is_grabbed()` is true whenever the first
+-        // Niri supplies the implicit touch grab itself (SeatHandler::touch_down_grab
+-        // hands out our TouchDownGrab, which keeps the touch focused on the grabbed
+-        // surface until all points release), so `is_grabbed()` is true whenever the first
 -        // fingers of a gesture landed on an app window — the common case.
 -        // That implicit grab does not own the stream the way our grabs do:
 -        // treat it as "no grab" here. Without this, the ownership latch
@@ -1326,29 +1345,13 @@ index 599ed70c..a2662e0c 100644
 -                    "gesture-debug: gesture owns the touch stream (client touches cancelled)"
 -                );
 -            }
--            // Drop the implicit grab if any: the synthetic lifts below end
--            // the touches the client already saw, and suspension takes over
--            // delivery from here.
--            handle.unset_grab(self);
+-            // The new slot has not been delivered to the client yet; the
+-            // earlier fingers have. end_client_touches() lifts the delivered
+-            // ones with synthetic ups (TouchHandle::cancel cannot: smithay
+-            // skips slots whose events were already frame-flushed) and drops
+-            // the implicit grab.
+-            self.end_client_touches(evt.time(), Some(slot));
 -            self.niri.touch_input_suspended = true;
--            // End the touches the client already sees (the first fingers
--            // that landed) with synthetic lift events — a clean, universal
--            // end for in-progress app gestures such as pinch-zoom and text
--            // selection. TouchHandle::cancel() cannot be used here: smithay
--            // skips slots whose events were already frame-flushed, so it
--            // would send nothing.
--            for tracked_slot in self.niri.touch_swipe_tracker.slots().collect::<Vec<_>>() {
--                let serial = SERIAL_COUNTER.next_serial();
--                handle.up(
--                    self,
--                    &UpEvent {
--                        slot: tracked_slot,
--                        serial,
--                        time: evt.time_msec(),
--                    },
--                );
--            }
--            handle.frame(self);
 +        // down, niri cannot know yet whether the sequence is a bound gesture.
 +        // It holds the touch events back until the sequence resolves (see
 +        // `touch_ownership`). The app keeps the earlier fingers meanwhile;
@@ -1378,7 +1381,7 @@ index 599ed70c..a2662e0c 100644
 +                    held: vec![HeldTouch::Down {
 +                        slot,
 +                        location: pos,
-+                        time_msec,
++                        time,
 +                    }],
 +                    client_slots,
 +                };
@@ -1391,19 +1394,19 @@ index 599ed70c..a2662e0c 100644
 +            }
 +            self.niri.touch_swipe_tracker.reset();
 +            self.niri.touch_ownership = TouchOwnership::PassThrough;
-+            self.deliver_touch_down(slot, pos, time_msec);
++            self.deliver_touch_down(slot, pos, time);
              return;
          }
  
-@@ -4243,6 +4465,15 @@ impl State {
+@@ -5174,6 +5389,15 @@ impl State {
              }
          }
  
-+        self.deliver_touch_down(slot, pos, time_msec);
++        self.deliver_touch_down(slot, pos, time);
 +    }
 +
 +    /// Deliver a touch-down to the surface under it (or to the active grab).
-+    fn deliver_touch_down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time_msec: u32) {
++    fn deliver_touch_down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: InputTime) {
 +        let Some(handle) = self.niri.seat.get_touch() else {
 +            return;
 +        };
@@ -1411,21 +1414,21 @@ index 599ed70c..a2662e0c 100644
          let serial = SERIAL_COUNTER.next_serial();
  
          let under = self.niri.contents_under(pos);
-@@ -4312,7 +4543,7 @@ impl State {
-                     slot,
+@@ -5240,7 +5464,7 @@ impl State {
                      location: pos,
                  };
--                let start_timestamp = Duration::from_micros(evt.time());
-+                let start_timestamp = Duration::from_millis(u64::from(time_msec));
+                 let start_data = AnyStartData::Touch(start_data);
+-                let start_timestamp = Duration::from_micros(evt.time().micros());
++                let start_timestamp = Duration::from_micros(time.micros());
                  let grab = TouchOverviewGrab::new(
                      start_data,
                      start_timestamp,
-@@ -4358,18 +4589,15 @@ impl State {
+@@ -5286,18 +5510,15 @@ impl State {
                  slot,
                  location: pos,
                  serial,
--                time: evt.time_msec(),
-+                time: time_msec,
+-                time: evt.time(),
++                time,
              },
          );
 -
@@ -1438,18 +1441,18 @@ index 599ed70c..a2662e0c 100644
 -            return;
 -        };
          let slot = evt.slot();
-+        let time_msec = evt.time_msec();
-+        let timestamp = Duration::from_micros(evt.time());
++        let time = evt.time();
++        let timestamp = Duration::from_micros(time.micros());
  
          self.sync_touch_debug_log();
  
-@@ -4382,76 +4610,60 @@ impl State {
+@@ -5310,76 +5531,60 @@ impl State {
              self.niri.queue_redraw_all();
          }
  
 -        // Always feed touchscreen swipe gesture tracker; run the tap action on a
 -        // quick multi-finger tap.
--        let timestamp = Duration::from_micros(evt.time());
+-        let timestamp = Duration::from_micros(evt.time().micros());
 -        if let Some(GestureEvent::Tap { fingers, .. }) =
 -            self.niri.touch_swipe_tracker.touch_up(slot, timestamp)
 -        {
@@ -1482,7 +1485,7 @@ index 599ed70c..a2662e0c 100644
 -                    );
 -                }
 -                if let Some(action) = action {
--                    self.do_action(action, false);
+-                    self.do_action(action, false, evt.time());
 -                }
 -            }
 -        }
@@ -1508,21 +1511,21 @@ index 599ed70c..a2662e0c 100644
 -                    self.niri.queue_redraw_all();
 +        match &mut self.niri.touch_ownership {
 +            TouchOwnership::PassThrough => {
-+                self.deliver_touch_up(slot, time_msec);
++                self.deliver_touch_up(slot, time);
 +                if all_up {
 +                    debug!("touch: pass-through sequence ended");
 +                    self.niri.touch_ownership = TouchOwnership::Normal;
 +                    self.niri.touch_swipe_tracker.reset();
-                 }
++                }
 +                return;
-             }
++            }
 +            TouchOwnership::Pending { held, .. } => {
-+                held.push(HeldTouch::Up { slot, time_msec });
++                held.push(HeldTouch::Up { slot, time });
 +                match self.niri.touch_swipe_tracker.touch_up(slot, timestamp) {
 +                    Some(GestureEvent::Tap { fingers, .. }) => {
 +                        if let Some(action) = self.touch_tap_action(fingers) {
-+                            self.own_pending_touches();
-+                            self.do_action(action, false);
++                            self.own_pending_touches(InputTime::now());
++                            self.do_action(action, false, time);
 +                        } else {
 +                            self.release_held_touches();
 +                        }
@@ -1536,9 +1539,9 @@ index 599ed70c..a2662e0c 100644
 +                            self.release_held_touches();
 +                        }
 +                    }
-+                }
+                 }
 +                return;
-+            }
+             }
 +            TouchOwnership::Normal => {}
 +        }
  
@@ -1548,7 +1551,7 @@ index 599ed70c..a2662e0c 100644
 -                &UpEvent {
 -                    slot,
 -                    serial,
--                    time: evt.time_msec(),
+-                    time: evt.time(),
 -                },
 -            );
 +        // A tap can resolve outside a pending sequence when another grab had
@@ -1557,23 +1560,27 @@ index 599ed70c..a2662e0c 100644
 +            self.niri.touch_swipe_tracker.touch_up(slot, timestamp)
 +        {
 +            if let Some(action) = self.touch_tap_action(fingers) {
-+                self.do_action(action, false);
++                self.do_action(action, false, time);
 +            }
          }
  
-+        self.deliver_touch_up(slot, time_msec);
++        self.deliver_touch_up(slot, time);
 +
          // Run a deferred discrete-gesture action now that all grab callbacks
          // (and the seat's touch lock) have returned.
          if let Some(action) = self.niri.pending_touch_action.take() {
-@@ -4464,6 +4676,33 @@ impl State {
-             self.do_action(action, false);
-         }
-     }
+@@ -5389,9 +5594,36 @@ impl State {
+                     action
+                 );
+             }
+-            self.do_action(action, false, evt.time());
++            self.do_action(action, false, time);
++        }
++    }
 +
 +    /// Deliver a touch-up to the surface that has the touch (or to the active
 +    /// grab).
-+    fn deliver_touch_up(&mut self, slot: TouchSlot, time_msec: u32) {
++    fn deliver_touch_up(&mut self, slot: TouchSlot, time: InputTime) {
 +        let Some(handle) = self.niri.seat.get_touch() else {
 +            return;
 +        };
@@ -1584,7 +1591,7 @@ index 599ed70c..a2662e0c 100644
 +            } else {
 +                self.niri.queue_redraw_all();
 +            }
-+        }
+         }
 +
 +        let serial = SERIAL_COUNTER.next_serial();
 +        handle.up(
@@ -1592,37 +1599,37 @@ index 599ed70c..a2662e0c 100644
 +            &UpEvent {
 +                slot,
 +                serial,
-+                time: time_msec,
++                time,
 +            },
 +        );
-+    }
+     }
 +
      fn on_touch_motion<I: InputBackend>(&mut self, evt: I::TouchMotionEvent) {
          let Some(handle) = self.niri.seat.get_touch() else {
              return;
-@@ -4472,6 +4711,8 @@ impl State {
+@@ -5400,6 +5632,8 @@ impl State {
              return;
          };
          let slot = evt.slot();
-+        let time_msec = evt.time_msec();
-+        let timestamp = Duration::from_micros(evt.time());
++        let time = evt.time();
++        let timestamp = Duration::from_micros(time.micros());
  
          self.sync_touch_debug_log();
  
-@@ -4488,290 +4729,146 @@ impl State {
+@@ -5416,278 +5650,134 @@ impl State {
              }
          }
  
 +        let pending = match &mut self.niri.touch_ownership {
 +            TouchOwnership::PassThrough => {
-+                self.deliver_touch_motion(slot, pos, time_msec);
++                self.deliver_touch_motion(slot, pos, time);
 +                return;
 +            }
 +            TouchOwnership::Pending { held, .. } => {
 +                held.push(HeldTouch::Motion {
 +                    slot,
 +                    location: pos,
-+                    time_msec,
++                    time,
 +                });
 +                true
 +            }
@@ -1640,7 +1647,7 @@ index 599ed70c..a2662e0c 100644
 +            .touch_swipe_tracker
 +            .touch_motion(slot, pos, timestamp)
          {
--            let timestamp = Duration::from_micros(evt.time());
+-            let timestamp = Duration::from_micros(evt.time().micros());
 -            if let Some(gesture_ev) = self
 -                .niri
 -                .touch_swipe_tracker
@@ -1884,7 +1891,11 @@ index 599ed70c..a2662e0c 100644
              }
          }
  
--        // Edge/corner swipe (e.g. launcher gesture).
++        if pending {
++            return;
++        }
++
+         // Edge/corner swipe (e.g. launcher gesture).
 -        if !self.niri.touch_input_suspended {
 -            if let Some(zone) = self.niri.touch_edge_swipe_tracker.touch_motion(slot, pos) {
 -                let dominated =
@@ -1893,17 +1904,6 @@ index 599ed70c..a2662e0c 100644
 -                    self.niri.touch_edge_swipe_tracker.reset();
 -                } else {
 -                    let action = touchscreen_edge_swipe_action(&self.niri.config.borrow(), zone);
-+        if pending {
-+            return;
-+        }
- 
--                    if let Some(action) = action {
--                        if self.niri.config.borrow().gestures.debug_log {
--                            info!(
--                                "gesture-debug: edge-swipe trigger zone={zone:?} action={action:?}"
--                            );
--                        }
-+        // Edge/corner swipe (e.g. launcher gesture).
 +        if let Some(zone) = self.niri.touch_edge_swipe_tracker.touch_motion(slot, pos) {
 +            let dominated =
 +                self.niri.screenshot_ui.is_open() || self.niri.window_mru_ui.is_open();
@@ -1912,62 +1912,56 @@ index 599ed70c..a2662e0c 100644
 +            } else {
 +                let action = touchscreen_edge_swipe_action(&self.niri.config.borrow(), zone);
  
--                        // do_action() cancels active touches, releasing any grabs;
--                        // run it before installing the swallow grab below.
--                        self.do_action(action, false);
--
--                        // Swallow the rest of this gesture so surfaces under the finger
--                        // don't receive a stray drag. End the touch the client has
--                        // already seen with a synthetic lift first — the grab will
--                        // swallow the real one (TouchHandle::cancel is unreliable,
--                        // see the gesture-ownership handling in on_touch_down). The
--                        // lift needs its frame now too: the grab swallows every
--                        // later one, so the client would never process it.
--                        let up_serial = SERIAL_COUNTER.next_serial();
--                        handle.up(
--                            self,
--                            &UpEvent {
--                                slot,
--                                serial: up_serial,
--                                time: evt.time_msec(),
--                            },
+-                    if let Some(action) = action {
+-                        if self.niri.config.borrow().gestures.debug_log {
+-                            info!(
+-                                "gesture-debug: edge-swipe trigger zone={zone:?} action={action:?}"
+-                            );
+-                        }
 +                if let Some(action) = action {
 +                    if self.niri.config.borrow().gestures.debug_log {
 +                        info!(
 +                            "gesture-debug: edge-swipe trigger zone={zone:?} action={action:?}"
-                         );
--                        handle.frame(self);
++                        );
 +                    }
+ 
+-                        // Finish client delivery before do_action(): its touch cancel
+-                        // cannot end already-frame-flushed slots, and it refuses when
+-                        // locked. The swallow grab below will swallow the real up of
+-                        // this slot, so the client needs the synthetic lift and its
+-                        // frame now.
+-                        if self.niri.is_locked() {
+-                            self.end_client_touches(evt.time(), None);
+-                        }
+-                        self.do_action(action, false, evt.time());
++                    // The swallow grab below swallows the real lift of this slot, so the
++                    // client needs a synthetic one now. do_action() sends it, except
++                    // when it refuses the action because the session is locked.
++                    if self.niri.is_locked() {
++                        self.end_client_touches(time);
++                    }
++                    self.do_action(action, false, time);
  
 -                        let start_data = TouchGrabStartData {
 -                            focus: None,
-+                    // do_action() cancels active touches, releasing any grabs;
-+                    // run it before installing the swallow grab below.
-+                    self.do_action(action, false);
-+
-+                    // Swallow the rest of this gesture so surfaces under the finger
-+                    // don't receive a stray drag. End the touch the client has
-+                    // already seen with a synthetic lift first — the grab will
-+                    // swallow the real one (TouchHandle::cancel is unreliable,
-+                    // see the gesture-ownership handling in on_touch_down). The
-+                    // lift needs its frame now too: the grab swallows every
-+                    // later one, so the client would never process it.
-+                    let up_serial = SERIAL_COUNTER.next_serial();
-+                    handle.up(
-+                        self,
-+                        &UpEvent {
-                             slot,
+-                            slot,
 -                            location: pos,
 -                        };
 -                        let grab = EdgeSwipeGrab::new(start_data, slot);
 -                        let serial = SERIAL_COUNTER.next_serial();
 -                        handle.unset_grab(self);
 -                        handle.set_grab(self, grab, serial);
-+                            serial: up_serial,
-+                            time: time_msec,
-+                        },
-+                    );
-+                    handle.frame(self);
++                    // Swallow the rest of this gesture so surfaces under the finger
++                    // don't receive a stray drag.
++                    let start_data = TouchGrabStartData {
++                        focus: None,
++                        slot,
++                        location: pos,
++                    };
++                    let grab = EdgeSwipeGrab::new(start_data, slot);
++                    let serial = SERIAL_COUNTER.next_serial();
++                    handle.unset_grab(self);
++                    handle.set_grab(self, grab, serial);
  
 -                        // We're using touch, hide the pointer.
 -                        self.niri.pointer_visibility = PointerVisibility::Disabled;
@@ -1981,16 +1975,6 @@ index 599ed70c..a2662e0c 100644
 -                            info!("gesture-debug: edge-swipe trigger zone={zone:?} unbound");
 -                        }
 -                        self.niri.touch_edge_swipe_tracker.reset();
-+                    let start_data = TouchGrabStartData {
-+                        focus: None,
-+                        slot,
-+                        location: pos,
-+                    };
-+                    let grab = EdgeSwipeGrab::new(start_data, slot);
-+                    let serial = SERIAL_COUNTER.next_serial();
-+                    handle.unset_grab(self);
-+                    handle.set_grab(self, grab, serial);
-+
 +                    // We're using touch, hide the pointer.
 +                    self.niri.pointer_visibility = PointerVisibility::Disabled;
 +                    return;
@@ -2009,12 +1993,12 @@ index 599ed70c..a2662e0c 100644
  
 -        if self.niri.touch_input_suspended {
 -            // The gesture owns this sequence: swallow delivery to surfaces.
-+        self.deliver_touch_motion(slot, pos, time_msec);
++        self.deliver_touch_motion(slot, pos, time);
 +    }
 +
 +    /// Deliver a touch motion to the surface that has the touch (or to the
 +    /// active grab).
-+    fn deliver_touch_motion(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time_msec: u32) {
++    fn deliver_touch_motion(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: InputTime) {
 +        let Some(handle) = self.niri.seat.get_touch() else {
              return;
 -        }
@@ -2022,16 +2006,16 @@ index 599ed70c..a2662e0c 100644
  
          if let Some(output) = self.niri.screenshot_ui.selection_output().cloned() {
              let geom = self.niri.global_space.output_geometry(&output).unwrap();
-@@ -4796,7 +4893,7 @@ impl State {
+@@ -5706,7 +5796,7 @@ impl State {
              &TouchMotionEvent {
                  slot,
                  location: pos,
--                time: evt.time_msec(),
-+                time: time_msec,
+-                time: evt.time(),
++                time,
              },
          );
  
-@@ -4811,49 +4908,27 @@ impl State {
+@@ -5721,32 +5811,27 @@ impl State {
              }
          }
      }
@@ -2052,31 +2036,14 @@ index 599ed70c..a2662e0c 100644
              return;
          };
  
--        // TouchHandle::cancel() cannot be used to end the touches the client
--        // already sees: smithay skips slots whose events were frame-flushed
--        // (all of them, after any frame), so it would send nothing and the
--        // touches would stay stuck in the client — and after a hardware
--        // cancel no lifts will ever come for them. End them with synthetic
--        // lifts instead. (While one of our grabs is active nothing is
--        // client-visible; the handle.cancel() below releases the grab.)
--        if !handle.is_grabbed() {
--            let time = get_monotonic_time().as_millis() as u32;
--            for slot in self.niri.touch_swipe_tracker.slots().collect::<Vec<_>>() {
--                let serial = SERIAL_COUNTER.next_serial();
--                handle.up(
--                    self,
--                    &UpEvent {
--                        slot,
--                        serial,
--                        time,
--                    },
--                );
--            }
--            handle.frame(self);
--        }
+-        // End the touches the client already sees with synthetic lifts (see
+-        // end_client_touches). While one of our grabs is active nothing is
+-        // client-visible; the handle.cancel() below releases the grab.
+-        self.end_client_touches(InputTime::now(), None);
 -
--        // Reset the pre-grab tracker so stale state doesn't carry over.
+-        // Reset the pre-grab trackers so stale state doesn't carry over.
 -        self.niri.touch_swipe_tracker.reset();
+-        self.niri.touch_edge_swipe_tracker.reset();
 -        self.niri.touch_input_suspended = false;
 -        if self.niri.config.borrow().gestures.show_touch_points != ShowTouchPoints::Off
 -            && !self.niri.touch_points.is_empty()
@@ -2086,14 +2053,14 @@ index 599ed70c..a2662e0c 100644
 -        }
 +        // After a hardware cancel no lifts will ever come for the touches the
 +        // app sees.
-+        self.end_client_touches();
++        self.end_client_touches(InputTime::now());
 +        self.reset_touch_gesture_state();
          handle.cancel(self);
      }
  
 diff --git a/src/input/touch_ownership.rs b/src/input/touch_ownership.rs
 new file mode 100644
-index 00000000..2b6d6a5c
+index 00000000..d9a5306a
 --- /dev/null
 +++ b/src/input/touch_ownership.rs
 @@ -0,0 +1,54 @@
@@ -2110,7 +2077,7 @@ index 00000000..2b6d6a5c
 +//!   replays the held events to the app and passes the rest of the sequence
 +//!   through ([`TouchOwnership::PassThrough`]).
 +
-+use smithay::backend::input::TouchSlot;
++use smithay::backend::input::{InputTime, TouchSlot};
 +use smithay::utils::{Logical, Point};
 +
 +/// A touch event held back while a gesture is pending, in arrival order.
@@ -2119,16 +2086,16 @@ index 00000000..2b6d6a5c
 +    Down {
 +        slot: TouchSlot,
 +        location: Point<f64, Logical>,
-+        time_msec: u32,
++        time: InputTime,
 +    },
 +    Motion {
 +        slot: TouchSlot,
 +        location: Point<f64, Logical>,
-+        time_msec: u32,
++        time: InputTime,
 +    },
 +    Up {
 +        slot: TouchSlot,
-+        time_msec: u32,
++        time: InputTime,
 +    },
 +    Frame,
 +}
@@ -2152,7 +2119,7 @@ index 00000000..2b6d6a5c
 +    PassThrough,
 +}
 diff --git a/src/input/touch_swipe_grab.rs b/src/input/touch_swipe_grab.rs
-index b63cc363..13b0ba1a 100644
+index a50f2fd5..0a94cdad 100644
 --- a/src/input/touch_swipe_grab.rs
 +++ b/src/input/touch_swipe_grab.rs
 @@ -1,5 +1,6 @@
@@ -2162,7 +2129,7 @@ index b63cc363..13b0ba1a 100644
  use smithay::desktop::Window;
  use smithay::input::touch::{
      DownEvent, GrabStartData as TouchGrabStartData, MotionEvent, OrientationEvent, ShapeEvent,
-@@ -12,295 +13,209 @@ use smithay::utils::{IsAlive, Logical, Point, Serial};
+@@ -12,295 +13,209 @@ use smithay::utils::{IsAlive, Logical, Point};
  use crate::input::touch_swipe_tracker::{GestureEvent, SwipeDirection, TouchSwipeGestureTracker};
  use crate::niri::State;
  use crate::utils::ResizeEdge;
@@ -2605,7 +2572,7 @@ index b63cc363..13b0ba1a 100644
                  }
              }
          }
-@@ -394,6 +309,12 @@ impl TouchGrab<State> for TouchSwipeGrab {
+@@ -389,6 +304,12 @@ impl TouchGrab<State> for TouchSwipeGrab {
      }
  
      fn unset(&mut self, data: &mut State) {
@@ -2620,10 +2587,10 @@ index b63cc363..13b0ba1a 100644
      }
  }
 diff --git a/src/niri.rs b/src/niri.rs
-index 6dc14a58..e80cec59 100644
+index ac6d068a..66286fa2 100644
 --- a/src/niri.rs
 +++ b/src/niri.rs
-@@ -376,11 +376,11 @@ pub struct Niri {
+@@ -450,11 +450,11 @@ pub struct Niri {
      /// Action deferred by a discrete touch gesture grab, to be run from
      /// `on_touch_up` after all grab callbacks (and their locks) have returned.
      pub pending_touch_action: Option<niri_config::Action>,
@@ -2640,7 +2607,21 @@ index 6dc14a58..e80cec59 100644
      pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
      pub vertical_wheel_tracker: ScrollTracker,
      pub horizontal_wheel_tracker: ScrollTracker,
-@@ -2600,7 +2600,8 @@ impl Niri {
+@@ -2391,9 +2391,12 @@ impl State {
+         // other pointing-grab teardown): a sequence interrupted mid-flight
+         // would otherwise leave the trackers armed and client delivery
+         // suspended for the rest of the session.
++        // Touches the app already saw must end here: their lifts can be among
++        // the held events, which are dropped.
++        self.own_pending_touches(time);
++        self.niri.touch_ownership = Default::default();
+         self.niri.touch_swipe_tracker.reset();
+         self.niri.touch_edge_swipe_tracker.reset();
+-        self.niri.touch_input_suspended = false;
+     }
+ 
+     pub fn handle_pick_color(&mut self, tx: async_channel::Sender<Option<niri_ipc::PickedColor>>) {
+@@ -3166,7 +3169,8 @@ impl Niri {
              ),
              touch_edge_swipe_tracker: crate::input::touch_edge_swipe::EdgeSwipeTracker::default(),
              pending_touch_action: None,

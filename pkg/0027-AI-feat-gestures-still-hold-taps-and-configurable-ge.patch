@@ -1,8 +1,8 @@
-From aa4cd1a1ab7a6226f48776e207a7c5375eeb2a5f Mon Sep 17 00:00:00 2001
+From bc2b89331876ca8043525b735d04dcc0c72266af Mon Sep 17 00:00:00 2001
 From: James N <59348282+RandomSpaceship@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 10:26:27 +1000
-Subject: [PATCH] [AI] feat(gestures): still-hold taps and configurable gesture
- times
+Subject: [PATCH 27/28] [AI] feat(gestures): still-hold taps and configurable
+ gesture times
 
 Add hold { tap } and hold-more { tap } for a still hold of hold-ms to
 hold-tap-max-ms, and the tap-max-ms, hold-ms and hold-tap-max-ms options.
@@ -48,7 +48,7 @@ index 25f474c1..63bc6c99 100644
  While a sequence with enough fingers is not resolved yet, niri holds the touch events back. A bound gesture ends the touches that the app already has. An unbound result replays the held events to the app. Thus an app gets an unbound gesture late: after the swipe moves 16 logical pixels, after a tap, or after a still hold lifts. If no slot is bound at all, niri does not hold the touches back.
  
 diff --git a/niri-config/src/gestures.rs b/niri-config/src/gestures.rs
-index 814d21cf..b2f01113 100644
+index 21434b5b..b96b4776 100644
 --- a/niri-config/src/gestures.rs
 +++ b/niri-config/src/gestures.rs
 @@ -316,6 +316,16 @@ pub struct HotCorners {
@@ -219,10 +219,10 @@ index 814d21cf..b2f01113 100644
      pub horizontal: Option<SwipeMode>,
      #[knuffel(child, unwrap(argument))]
 diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
-index cb94c3fe..c54eff18 100644
+index bd6995e2..a546cfad 100644
 --- a/niri-config/src/lib.rs
 +++ b/niri-config/src/lib.rs
-@@ -744,6 +744,7 @@ mod tests {
+@@ -1234,6 +1234,7 @@ mod tests {
                      vertical-swipe "none"
                      swipe-more-vertical "resize-height"
                      hold {
@@ -230,7 +230,7 @@ index cb94c3fe..c54eff18 100644
                          horizontal "move-view"
                          up { close-window; }
                      }
-@@ -774,6 +775,8 @@ mod tests {
+@@ -1264,6 +1265,8 @@ mod tests {
              swipe.hold.binding(false, true),
              SwipeBinding::Discrete(Action::CloseWindow)
          );
@@ -239,7 +239,7 @@ index cb94c3fe..c54eff18 100644
          // The other direction of a discrete axis stays unbound.
          assert_eq!(swipe.hold.binding(false, false), SwipeBinding::Unbound);
          assert_eq!(
-@@ -804,6 +807,44 @@ mod tests {
+@@ -1294,6 +1297,44 @@ mod tests {
          );
      }
  
@@ -284,7 +284,7 @@ index cb94c3fe..c54eff18 100644
      #[test]
      fn gestures_axis_bound_twice_is_an_error() {
          for (text, expected) in [
-@@ -1925,6 +1966,9 @@ mod tests {
+@@ -2452,6 +2493,9 @@ mod tests {
                  touchscreen_swipe: TouchscreenSwipe {
                      off: false,
                      fingers: 3,
@@ -294,7 +294,7 @@ index cb94c3fe..c54eff18 100644
                      tap: None,
                      tap_more: None,
                      swipe: SwipeBindings {
-@@ -1959,6 +2003,8 @@ mod tests {
+@@ -2486,6 +2530,8 @@ mod tests {
                          up: None,
                          down: None,
                      },
@@ -304,10 +304,10 @@ index cb94c3fe..c54eff18 100644
                  touchscreen_edge_swipe: TouchscreenEdgeSwipe {
                      bottom: Some(
 diff --git a/src/input/mod.rs b/src/input/mod.rs
-index a2662e0c..2f421304 100644
+index b921bc55..882fa3f6 100644
 --- a/src/input/mod.rs
 +++ b/src/input/mod.rs
-@@ -44,7 +44,9 @@ use touch_edge_swipe::{EdgeSwipeGrab, SwipeZone};
+@@ -50,7 +50,9 @@ use touch_edge_swipe::{EdgeSwipeGrab, SwipeZone};
  use touch_overview_grab::TouchOverviewGrab;
  use touch_ownership::{HeldTouch, TouchOwnership};
  use touch_swipe_grab::{SwipeGesture, TouchSwipeGrab};
@@ -318,7 +318,7 @@ index a2662e0c..2f421304 100644
  
  use self::move_grab::MoveGrab;
  use self::pick_color_grab::PickColorGrab;
-@@ -4085,12 +4087,17 @@ impl State {
+@@ -5005,12 +5007,17 @@ impl State {
          self.compute_absolute_location(evt, self.niri.output_for_touch())
      }
  
@@ -341,7 +341,7 @@ index a2662e0c..2f421304 100644
      }
  
      /// Whether a smithay grab other than the implicit `TouchDownGrab` owns the
-@@ -4128,12 +4135,16 @@ impl State {
+@@ -5048,12 +5055,16 @@ impl State {
          !swipe.off
              && [false, true].into_iter().any(|more| {
                  let (tap, quick, hold) = swipe.tier(more);
@@ -361,7 +361,7 @@ index a2662e0c..2f421304 100644
          if self.touch_gestures_dominated() {
              return None;
          }
-@@ -4143,9 +4154,13 @@ impl State {
+@@ -5063,9 +5074,13 @@ impl State {
              return None;
          }
          let more = fingers > usize::from(swipe.fingers);
@@ -377,33 +377,33 @@ index a2662e0c..2f421304 100644
          }
          action
      }
-@@ -4348,7 +4363,7 @@ impl State {
-         let time_msec = evt.time_msec();
-         let timestamp = Duration::from_micros(evt.time());
+@@ -5262,7 +5277,7 @@ impl State {
+ 
+         self.niri.cancel_interrupted_release_binds();
  
 -        self.sync_touch_debug_log();
 +        self.sync_touch_tracker_config();
  
          // Touch point visualization (pure observer; never consumes events).
-         if self.niri.config.borrow().gestures.show_touch_points != ShowTouchPoints::Off {
-@@ -4599,7 +4614,7 @@ impl State {
-         let time_msec = evt.time_msec();
-         let timestamp = Duration::from_micros(evt.time());
+         // Not while locked: nothing of the gesture stack should reach the
+@@ -5520,7 +5535,7 @@ impl State {
+         let time = evt.time();
+         let timestamp = Duration::from_micros(time.micros());
  
 -        self.sync_touch_debug_log();
 +        self.sync_touch_tracker_config();
  
          // Touch point visualization: the dot remembers its position, so the
          // (positionless) up event just starts its fade-out.
-@@ -4628,24 +4643,31 @@ impl State {
+@@ -5549,24 +5564,31 @@ impl State {
              }
              TouchOwnership::Pending { held, .. } => {
-                 held.push(HeldTouch::Up { slot, time_msec });
+                 held.push(HeldTouch::Up { slot, time });
 -                match self.niri.touch_swipe_tracker.touch_up(slot, timestamp) {
 -                    Some(GestureEvent::Tap { fingers, .. }) => {
 -                        if let Some(action) = self.touch_tap_action(fingers) {
--                            self.own_pending_touches();
--                            self.do_action(action, false);
+-                            self.own_pending_touches(InputTime::now());
+-                            self.do_action(action, false, time);
 -                        } else {
 -                            self.release_held_touches();
 -                        }
@@ -421,17 +421,17 @@ index a2662e0c..2f421304 100644
                              self.release_held_touches();
                          }
 +                        return;
-                     }
++                    }
 +                };
 +                match tap {
 +                    Some((fingers, hold)) => {
 +                        if let Some(action) = self.touch_tap_action(fingers, hold) {
-+                            self.own_pending_touches();
-+                            self.do_action(action, false);
++                            self.own_pending_touches(time);
++                            self.do_action(action, false, time);
 +                        } else {
 +                            self.release_held_touches();
 +                        }
-+                    }
+                     }
 +                    // The fingers lifted outside the tap and hold-tap windows,
 +                    // without moving far enough for a swipe: no gesture, the
 +                    // app gets it.
@@ -439,7 +439,7 @@ index a2662e0c..2f421304 100644
                  }
                  return;
              }
-@@ -4654,10 +4676,13 @@ impl State {
+@@ -5575,10 +5597,13 @@ impl State {
  
          // A tap can resolve outside a pending sequence when another grab had
          // the stream as the fingers landed.
@@ -454,12 +454,12 @@ index a2662e0c..2f421304 100644
 +        };
 +        if let Some((fingers, hold)) = tap {
 +            if let Some(action) = self.touch_tap_action(fingers, hold) {
-                 self.do_action(action, false);
+                 self.do_action(action, false, time);
              }
          }
-@@ -4714,7 +4739,7 @@ impl State {
-         let time_msec = evt.time_msec();
-         let timestamp = Duration::from_micros(evt.time());
+@@ -5635,7 +5660,7 @@ impl State {
+         let time = evt.time();
+         let timestamp = Duration::from_micros(time.micros());
  
 -        self.sync_touch_debug_log();
 +        self.sync_touch_tracker_config();
@@ -467,7 +467,7 @@ index a2662e0c..2f421304 100644
          // Touch point visualization (pure observer; never consumes events).
          if self.niri.config.borrow().gestures.show_touch_points != ShowTouchPoints::Off
 diff --git a/src/input/touch_swipe_grab.rs b/src/input/touch_swipe_grab.rs
-index 13b0ba1a..a33ff2df 100644
+index 0a94cdad..01511f36 100644
 --- a/src/input/touch_swipe_grab.rs
 +++ b/src/input/touch_swipe_grab.rs
 @@ -183,10 +183,12 @@ impl TouchSwipeGrab {
@@ -486,7 +486,7 @@ index 13b0ba1a..a33ff2df 100644
      }
  
 diff --git a/src/input/touch_swipe_tracker.rs b/src/input/touch_swipe_tracker.rs
-index f1fe6bcf..5eec02b8 100644
+index ed6d9efe..eb02ddc0 100644
 --- a/src/input/touch_swipe_tracker.rs
 +++ b/src/input/touch_swipe_tracker.rs
 @@ -28,14 +28,44 @@ macro_rules! gesture_debug {
@@ -583,7 +583,7 @@ index f1fe6bcf..5eec02b8 100644
      /// Toggle the `gesture-debug:` event stream (live config reload).
      pub fn set_debug_log(&mut self, on: bool) {
          self.debug_log = on;
-@@ -355,17 +400,27 @@ impl TouchSwipeGestureTracker {
+@@ -352,17 +397,27 @@ impl TouchSwipeGestureTracker {
                      let is_tap = self
                          .first_down
                          .and_then(|t0| timestamp.checked_sub(t0))
@@ -613,7 +613,7 @@ index f1fe6bcf..5eec02b8 100644
                              fingers
                          );
                          Some(GestureEvent::Cancel)
-@@ -393,7 +448,8 @@ impl TouchSwipeGestureTracker {
+@@ -390,7 +445,8 @@ impl TouchSwipeGestureTracker {
          self.first_down = None;
          self.recognize_started = None;
          self.max_slots = 0;
@@ -623,7 +623,7 @@ index f1fe6bcf..5eec02b8 100644
      }
  
      /// Compute the centroid of the currently tracked slots.
-@@ -455,7 +511,7 @@ impl TouchSwipeGestureTracker {
+@@ -452,7 +508,7 @@ impl TouchSwipeGestureTracker {
          let held = self
              .recognize_started
              .and_then(|t0| timestamp.checked_sub(t0))
@@ -632,7 +632,7 @@ index f1fe6bcf..5eec02b8 100644
  
          if held {
              debug!(
-@@ -708,16 +764,61 @@ mod tests {
+@@ -705,16 +761,61 @@ mod tests {
      }
  
      #[test]

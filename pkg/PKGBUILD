@@ -8,8 +8,8 @@
 # NB: makepkg's exported flags are deliberately unset in build() — with
 # rustc's default lld they break linking of the libspa static C shim.
 pkgname=niri-tablet
-pkgver=26.04.23.g16680044
-pkgrel=3
+pkgver=26.12.28.gaac3dbfd
+pkgrel=1
 pkgdesc='A scrollable-tiling Wayland compositor, with touchscreen gestures'
 url='https://github.com/GGEZUS/niri-tablet'
 arch=('x86_64' 'aarch64')
@@ -21,7 +21,7 @@ depends=('cairo' 'glib2' 'glibc' 'libdisplay-info' 'libgcc' 'libinput' 'libpipew
 makedepends=('cargo' 'rust' 'clang' 'git')
 provides=('niri')
 conflicts=('niri')
-_tag=v26.04  # upstream release the patchset is rebased onto
+_tag=v26.12  # upstream release the patchset is rebased onto
 source=(
     "git+https://github.com/niri-wm/niri#tag=${_tag}"
     '0001-feat-input-add-touchscreen-3-finger-swipe-gestures.patch'
@@ -44,35 +44,45 @@ source=(
     '0018-docs-document-the-touchscreen-swipe-action-options.patch'
     '0019-feat-gestures-derive-the-tap-flick-tier-from-fingers.patch'
     '0020-feat-gestures-swipe-more-left-right-for-extra-finger.patch'
-    '0021-AI-feat-gestures-independent-slots-any-drag-mode-pas.patch'
-    '0022-AI-feat-gestures-still-hold-taps-and-configurable-ge.patch'
-    '0023-AI-feat-gestures-no-default-drags-zone-sizes-swipe-z.patch'
+    '0021-fix-address-two-clippy-warnings-in-gesture-code.patch'
+    '0022-fix-input-stop-touchscreen-gestures-while-the-sessio.patch'
+    '0023-fix-input-supply-the-implicit-touch-grab-through-Sea.patch'
+    '0024-feat-input-extend-corner-swipe-zones-along-the-edges.patch'
+    '0025-fix-input-finish-client-touches-before-cancelling-to.patch'
+    '0026-AI-feat-gestures-independent-slots-any-drag-mode-pas.patch'
+    '0027-AI-feat-gestures-still-hold-taps-and-configurable-ge.patch'
+    '0028-AI-feat-gestures-no-default-drags-zone-sizes-swipe-z.patch'
 )
 sha256sums=(
     'SKIP'
-    'e0a109606b17967f49c4568f9becdc719c98eec2bada0ce4644803fd44f57930'
-    '6c7d0529a6fa0ad4aa366166d3696977c13abe7366b9183b9d6a792e11d1c584'
-    '266282997148b480d3fe6e0f684c0b1737377c9a84283148b766c240913c4337'
-    '3d00a1bb2d341ff331ce39e771bae44aa0c4814e681251254fda779ffc9c06c5'
-    'bd36b499606c91f01c5ffd90260311a14d3036d53afbe1c3b6ae33a12fde3e01'
-    'b0bdaddd80ea8b9a907d359f7437027067f8249d5cd9330030a0095a40556ef3'
-    '213662c339db16a3b0b96bcb128208d9c65874a8e03e20a804980b389121bc92'
-    '81021e3f42794ae25a9a0fb901f77269786935eadbf27dd56f9e1242c90553e2'
-    '2c9f1800c6ee3ea33cab29bfd46000bcf2c4f74187159841005e139718ec891f'
-    'e9ff2b560d19fab5c1186fd045bd59f988e377fbf00205f67fc7497639cd0889'
-    '59fb1b5b1ac7c849f3f49dfa48090bc57105c0572d695b3c78e7ac8fd4d9cd47'
-    '894e67039b1cc379eab94f1d4caefc990a31805fa0643b8dbe9e03abc9275635'
-    'ba952e3768914c519fcfaffe7ab2f4d92debe44bc6ab858212617bee60bd423b'
-    '70d70499b8dc04118c0638576f6cf7eb0171acb29c73ce3c9a4f0b4f33225f70'
-    'c128588cb43f2d9a2e5d96778e9abc092341bc30f2d0f76f59c0073e613ccb8c'
-    'df71a7e5c10da1c2191f28e5f6558043529a911656d2824b6c97877f3241d4b3'
-    '676c6f7847612d0b3d304fe9bc81bfe21c914896cc6fad24a5e1af84f4ce5d1a'
-    'ac92687df3e3e8bc4b86451159f40b11b967febbcbc842706a65f1728440d3fc'
-    '31db31426ba08566862a3900f0c62a258cb51a7fc169c6e4e456690d2117f43a'
-    '22d206b430c33fadedd63583e624bc712e2a0d1daa867894e2516e8ae4e3912b'
-    '11b59c3ccc20f7e8d7da91fc0a9c089af53507d8aa65528807cd643cd4076da9'
-    '606c35eb5ab0214586b5d3518127807e3b37b63136f8e0768c24cab275bc86fb'
-    '241e76482e4a78ce90d31ff9272eb9ad57f96f2ae0907b879ef9d0289156e01b'
+    '6c1d6738a6d54160a11316b0a19caa9d08404db682cccc675a9dc108c6cf1ae8'
+    '11f0b30e25af30316b6b4a3eb4fe689323006dc7825708141669b38f598b48cc'
+    'e810276a7c927416067be714ada82e5dd9e1a38743b0504f901235b99ea8f302'
+    '5c4a7649ff6aa1c52dc533a26c2c1f72281845f8547a525ec1b616e2f5a2b30f'
+    'a0eb84bd387370eaf71f741c2b2f277645a083ea3aa53456633e0f8010658321'
+    '2c6b5585a7afabc308c602eb161159d130fe02064afa06a70a6494075a27cd5e'
+    '92019049d8e3b8c7137e5b88e60e522062ff52d7e604c72120bd7cc6d8c20203'
+    'b7e07237641bec5287de85b2c544bceb7ffd28dc9b4c13a0faf270ef8932af2e'
+    'dbdb424ae22da4e1fede90cdf455e9129347da5674b0971e15b88fdb203a2d92'
+    'c6d55f7097e717b4311aa33c11f452ca0464ba34476939bc8f3388180332f8e7'
+    '9f4eb1a76aae13beb5509071dfcdfe28c95a13a63b133f4c4f5352b286b08cb6'
+    '0b902575167b70e168bd6b5ec56f076895236702a7f25b2368845379c8906388'
+    '2d161389a88d9dc519c9c04acf19a879b8358deb3d51afe557f81141e8ceb33b'
+    'd48469360bf79efd6c4224be4ef89eb5ef0b033c433c0dace6afb061f586ca34'
+    '2c8ed070c1b03fa1507bd04553686a65081a71ef32817c09d58c5ef8667edd30'
+    '461bf0f02fbcfa6918d83be1f4cdd1262c526b6b6c71c3a996e6137410d4ba80'
+    '6628845fea7a79e76dbd29ce993a06b9165cc5c5885c80709b1fdb86ea85712e'
+    'b4aada21aca507b9afc63a509c1857b22709ca950e3918acf194e7fc62d46d0a'
+    'a7ebc666b0c8d1b1059e057f51e288e484154c2e0cd9443d40986cdbf192b7e6'
+    'e5dc0fc6d852e315fcca7b455d08e9fb348bf70e8c2c5883f07b248a7ce39d09'
+    'ffc2a1e5dec9dcb0201a666c0d4f2310e7cdc2213a9a94a99cf82bb03edde46a'
+    '14b5fefc4437e906357c7a72e84249dd9f4f531b20e199f4eb288cd65540dc2f'
+    'b7971e625d7d65c80d30fb5123693cc9573a0195accce490f2808e19a255200c'
+    '68ec5473cb7b13c8ee4f193976a06254828e73a0d65d2f3e9f0313590b56c300'
+    'b35ed8cdbfc446bc4577a63de30a64ff377bb656f427731db126efa2f435a5de'
+    'd984d7f7018ad92ea6eba654eb650a13bf692c97e5cbeceaecc4f9f15efe6316'
+    '7155cd220da0150d57db9f603d12729b74d1b3d97bc81b1b21e6923f0559a1b1'
+    'a6e4c9edfb8caad1437f1766a7c82163c9eecc3a1d47afb7d077c67ccdcb5575'
 )
 # Keep debug symbols on purpose: a compositor panic takes the whole session
 # down, and the journal backtrace is only readable with them (~128 MB binary
@@ -116,6 +126,9 @@ package() {
     install -Dm644 resources/niri.service resources/niri-shutdown.target \
         -t "$pkgdir/usr/lib/systemd/user/"
     install -Dm644 resources/niri.desktop -t "$pkgdir/usr/share/wayland-sessions/"
+    install -Dm644 resources/rs.bxt.niri.desktop -t "$pkgdir/usr/share/applications/"
+    install -Dm644 resources/niri.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps/"
+    install -Dm644 resources/niri.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
     install -Dm644 resources/niri-portals.conf \
         -t "$pkgdir/usr/share/xdg-desktop-portal/"
     install -Dm644 resources/default-config.kdl README.md \
